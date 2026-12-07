@@ -8,6 +8,9 @@ import {
 } from './benchmark/runner.js';
 import { EdaBridge } from './eda/bridge.js';
 import { parseProtel2Netlist } from './eda/netlist.js';
+import { EdaSessionFixDriver } from './fix/eda-executor.js';
+import { buildPatchPlan } from './fix/patch-planner.js';
+import { executeTransactionalFix } from './fix/transaction.js';
 import { buildSemanticGraph } from './graph/semantic-graph.js';
 import {
   PROVIDER_PRESETS,
@@ -40,7 +43,7 @@ function parseArgs(argv: string[]) {
 }
 
 function printHelp() {
-  console.log(`SchGuard-AI v0.2.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
+  console.log(`SchGuard-AI v0.3.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
 
 Usage:
   schguard doctor                                检查本机嘉立创 EDA CLI 与桥接状态
@@ -50,6 +53,8 @@ Usage:
   schguard audit   --session <id> | --netlist <file.net>
                    [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
                    [--format markdown|html|json] [--out <file>]
+  schguard fix     --session <id> [--dry-run | --apply] [--simulate-conflict] [--export-png] [--out <result.json>]
+  schguard fix     --netlist <file.net> --dry-run [--out <plan.json>]
   schguard benchmark [--providers all|mock|deepseek,qwen,...] [--model <name>] [--out <report.md>]
 `);
 }
@@ -150,6 +155,57 @@ async function main() {
       console.log(`审查报告已保存至: ${outPath}`);
     } else {
       console.log(output);
+    }
+    return;
+  }
+
+  if (command === 'fix') {
+    const { graph, source } = await loadGraphFromFlags(flags);
+    const report = runDeterministicAudit(graph, source);
+    const plan = buildPatchPlan(report);
+
+    const applyMode = flags.apply === 'true';
+    const dryRun = !applyMode || flags['dry-run'] === 'true';
+
+    if (flags.netlist && applyMode) {
+      throw new Error('离线网表模式仅支持 --dry-run 预览 Patch Plan；真实写回请使用 --session <session-id> --apply');
+    }
+
+    if (flags.netlist) {
+      const text = JSON.stringify(plan, null, 2);
+      if (flags.out) {
+        const outPath = path.resolve(flags.out);
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, text, 'utf8');
+        console.log(`Patch Plan 已保存至: ${outPath}`);
+      } else {
+        console.log(text);
+      }
+      return;
+    }
+
+    const driver = new EdaSessionFixDriver(bridge, flags.session);
+    const txResult = await executeTransactionalFix(plan, driver, {
+      dryRun,
+      simulateConflict: flags['simulate-conflict'] === 'true',
+      snapshotDir: path.resolve('snapshots'),
+      reportDir: path.resolve('reports'),
+      exportPng: flags['export-png'] === 'true',
+      strictDrcGate: true
+    });
+
+    const outJson = JSON.stringify(txResult, null, 2);
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, outJson, 'utf8');
+      console.log(`事务执行结果已保存至: ${outPath}`);
+    } else {
+      console.log(outJson);
+    }
+
+    if (txResult.status === 'failed') {
+      process.exitCode = 1;
     }
     return;
   }

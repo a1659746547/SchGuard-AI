@@ -25,11 +25,16 @@ description: >-
    ```bash
    schguard inspect --session <session-id>
    ```
-4. **执行深度电气审图（支持实时会话或离线网表）**
+4. **执行深度电气审图（支持实时会话、离线网表与 10 家全球模型厂商）**
    ```bash
-   schguard audit --session <session-id> --format markdown
+   schguard audit --session <session-id> --format html --out reports/audit.html
+   ```
+5. **执行事务化自动修复与闭环复验（先预览，再安全写回，失败自动回滚）**
+   ```bash
+   schguard fix --session <session-id> --dry-run
+   schguard fix --session <session-id> --apply --export-png
    ```
 
 ## 执行规范
 - 默认以只读模式执行 `inspect` / `audit`，不修改用户当前打开的 `origin:user` 工程。
-- 自动修复功能（M3 起）必须在生成 Patch Plan 与快照后执行，并强制重跑原生严格 DRC 复验。
+- 自动修复前务必先 `--dry-run` 确认 Patch Plan，写回后自动保存快照并强制通过原生严格 DRC 门禁复验，触发冲突时自动原子回滚。

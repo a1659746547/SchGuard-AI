@@ -110,27 +110,76 @@ export function parseProtel2Netlist(raw: string): ParsedNetlist {
         block.push(lines[i]);
         i++;
       }
-      // Protel2 component block:
-      // [0]: Designator, [1]: Footprint, [2]: PartName / Comment, [3..]: optional value/LCSC/extra
-      const designator = block[0] || '';
-      const footprint = block[1] || '';
-      const partName = block[2] || '';
-      const value = block[3] || partName;
+      // Detect real JLCEDA / Altium PROTEL NETLIST 2.0 Key-Value alternating lines (starts with DESIGNATOR)
+      let designator = '';
+      let footprint = '';
+      let partName = '';
+      let value = '';
+      let lcscId: string | undefined;
+      const attributes: Record<string, string> = {};
+
+      if (block.length >= 2 && block[0].toUpperCase() === 'DESIGNATOR') {
+        for (let k = 0; k + 1 < block.length; k += 2) {
+          const key = block[k];
+          const val = block[k + 1];
+          if (key) attributes[key] = val;
+        }
+        designator = attributes['DESIGNATOR'] || attributes['Designator'] || '';
+        footprint = attributes['FOOTPRINT'] || attributes['Footprint'] || '';
+        partName =
+          attributes['PARTTYPE'] ||
+          attributes['Device'] ||
+          attributes['Manufacturer Part'] ||
+          attributes['Name'] ||
+          '';
+        value =
+          attributes['Value'] ||
+          attributes['Resistance'] ||
+          attributes['Capacitance'] ||
+          attributes['LCSC Part Name'] ||
+          partName;
+        lcscId = attributes['Supplier Part'] || attributes['LCSC Part'] || undefined;
+      } else {
+        // Compact positional Protel2 block: [0]: Designator, [1]: Footprint, [2]: PartName, [3]: Value
+        designator = block[0] || '';
+        footprint = block[1] || '';
+        partName = block[2] || '';
+        value = block[3] || partName;
+      }
+
       if (designator) {
         const joined = block.join(' ');
-        const lcscMatch = joined.match(/\b(C\d{4,})\b/);
-        const category = inferCategory(designator, footprint, partName, value);
+        if (!lcscId) {
+          const lcscMatch = joined.match(/\b(C\d{4,})\b/);
+          if (lcscMatch) lcscId = lcscMatch[1];
+        }
+        const descAndSpec = [
+          value,
+          partName,
+          attributes['Resistance'] || '',
+          attributes['Capacitance'] || '',
+          attributes['Voltage Rating'] || '',
+          attributes['Voltage'] || '',
+          attributes['DESCRIPTION'] || '',
+          attributes['LCSC Part Name'] || ''
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const category = inferCategory(designator, footprint, partName, descAndSpec);
         const comp: ParsedComponent = {
           designator,
           footprint,
           partName,
           value,
-          lcscId: lcscMatch ? lcscMatch[1] : undefined,
+          lcscId,
           category,
-          resistanceOhms: category === 'resistor' ? parseResistanceOhms(`${value} ${partName}`) : undefined,
-          capacitanceFarads: category === 'capacitor' ? parseCapacitanceFarads(`${value} ${partName}`) : undefined,
-          voltageRatingV: parseVoltageRatingV(`${value} ${partName} ${joined}`),
-          attributes: {}
+          resistanceOhms: category === 'resistor' ? parseResistanceOhms(descAndSpec) : undefined,
+          capacitanceFarads: category === 'capacitor' ? parseCapacitanceFarads(descAndSpec) : undefined,
+          voltageRatingV: parseVoltageRatingV(
+            attributes['Voltage Rating'] || attributes['Voltage'] || descAndSpec
+          ),
+          attributes
         };
         components.push(comp);
       }

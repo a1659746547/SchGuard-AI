@@ -72,7 +72,25 @@ node dist/src/cli.js audit --netlist tests/fixtures/sample2_mcu_multirail.net --
 # 5. 查看支持的 10 家全球大模型厂商配置状态，一键跑多模型横向评测榜单
 node dist/src/cli.js providers
 node dist/src/cli.js benchmark --providers mock --out reports/benchmark.md
+
+# 6. 事务化自动修复闭环（支持 Dry-Run 预览、真机写回、模拟冲突自动回滚与前后 PNG 导出）
+node dist/src/cli.js fix --netlist tests/fixtures/sample1_buggy_555.net --dry-run
+node dist/src/cli.js fix --session <session-id> --apply --export-png
+node dist/src/cli.js fix --session <session-id> --apply --simulate-conflict
+
+# 7. 一键真机端到端演示（自动新开独立窗口埋坑建板 → 检出 4 项致命坑 → 验证回滚 → 自动修图归零并关闭窗口）
+node scripts/e2e-live-demo.mjs
 ```
+
+---
+
+## 真机闭环实测对比（嘉立创 EDA 专业版 v4.1.117）
+
+在原生严格 DRC 返回 **0 Error** 的情况下，`SchGuard-AI` 自动检出全部 4 项打板变砖级致命缺陷（`USB1.CC1/CC2` 缺 `5.1kΩ` 下拉、`C5` 误绑 `F0805` 保险丝、`LED1` 阳阴极反接），经事务化引擎自动写回后达成 **Critical `4 → 0` · 原生严格 DRC `0 Error / 0 Warning`**：
+
+| 修复前（原生 DRC 放行 4 项致命硬伤） | 修复后（SchGuard-AI 自动补 5.1k 下拉 / 换真电容 / 翻转 LED） |
+| --- | --- |
+| ![修复前原理图](./docs/assets/e2e-before.png) | ![修复后原理图](./docs/assets/e2e-after.png) |
 
 ---
 
@@ -80,10 +98,10 @@ node dist/src/cli.js benchmark --providers mock --out reports/benchmark.md
 
 详细量化验收清单与实时完成度见 **[ACCEPTANCE.md](./ACCEPTANCE.md)**：
 
-- [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2 网表解析器、电源树与电压域自动推导、子电路切片、6 大审查域确定性规则与自动化测试
-- [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层（DeepSeek / Qwen / GLM / Kimi / Doubao / MiniMax / Gemini / Claude / OpenAI / Mistral）、防幻觉双引擎合并、单文件自包含 HTML 可视化审查报告、一键多模型评测 Runner
-- [ ] **M3 事务化自动修复闭环**：Patch Plan 生成、基于引脚几何的安全自动布线/换料补丁、操作快照与冲突自动回滚、严格 DRC 二次复验
-- [ ] **M4 完整 `.eprj3` 测试案例与十家模型实测榜单**：补齐 3 组真实 `.eprj3` 工程与各厂商线上实测验证记录
+- [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）网表解析器、电源树与电压域自动推导、子电路切片、6 大审查域确定性规则与自动化测试
+- [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化审查报告、一键多模型评测 Runner
+- [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、操作前快照与冲突原子回滚、原生严格 DRC 门禁复验、真机端到端实测通过
+- [ ] **M4 完整 `.eprj3` 交付集与多模型实测榜单**：补齐 3 组真实工程样例、十家大模型线上实测记录与全流程演示视频
 
 ---
 

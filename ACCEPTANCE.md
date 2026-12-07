@@ -7,7 +7,7 @@
 | **G1** | **CLI / `.eprj3` 语义图与电源树自动重建** | 20% | 自动探测并连接 `lceda-pro` CLI，提取器件/网表/引脚几何，准确推导电源轨与节点电压域，并按子电路切片输出结构化 JSON | 🟡 进行中（核心已落地，待补 `.eprj3` 离线直读） | `npm test` / `node dist/src/cli.js inspect` |
 | **G2** | **确定性电气规则引擎（6 大审查域）** | 20% | 覆盖供电电压兼容、Type-C/电源接口、电容耐压降额、总线协议上拉/交叉、选型品类与极性、MCU 最小系统；关键致命缺陷检出率 ≥ 90%，误报率 ≤ 15% | 🟢 核心完成（6 大域 10 条核心规则全绿） | `npm test` / `node dist/src/cli.js audit` |
 | **G3** | **跨手册 LLM 深度语义审查 & 多模型适配** | 20% | 结合 Datasheet Spec Card 联合推理输出位号/网络/计算依据；同一版本与测试集实测通过 ≥ 6 家（目标 10 家）大模型厂商 | 🟡 框架完成（10 家厂商适配器 + 规格卡 + 评测 Runner 已就绪，待填各家 Key 跑线上实测记录） | `node dist/src/cli.js providers` / `benchmark` |
-| **G4** | **事务化自动修复补丁与闭环复验** | 25% | 自动生成 Patch Plan 并安全写回工程（规避 `Source.update` 丢封装陷阱），写回后原生严格 DRC 达 0 Error、二次复审缺陷清零；冲突时自动回滚 100% 恢复原图 | ⬜ 待开发（M3） | 待 M3 补充修复前后对比与回滚单测 |
+| **G4** | **事务化自动修复补丁与闭环复验** | 25% | 自动生成 Patch Plan 并安全写回工程（规避 `Source.update` 丢封装陷阱），写回后原生严格 DRC 达 0 Error、二次复审缺陷清零；冲突时自动回滚 100% 恢复原图 | 🟢 真机闭环通过（Critical `4→0`，DRC `0 Error / 0 Warning`，冲突自动回滚已实机验证） | `npm test` / `node scripts/e2e-live-demo.mjs` |
 | **G5** | **Agent Skill 集成与开源复现体系** | 15% | 提供标准 `SKILL.md`、完整中文 README、至少 3 个可运行测试案例（含正常与异常场景）与演示视频，保留连续 Git Commit | 🟡 进行中（仓库/README/SKILL/案例1夹具已建立） | Git Commit 历史 & `SKILL.md` |
 
 ---
