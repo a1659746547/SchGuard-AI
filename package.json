@@ -1,0 +1,33 @@
+{
+  "name": "schguard-ai",
+  "version": "0.1.0",
+  "description": "嘉立创 EDA 跨手册深度语义审图与事务化自动修复闭环 Agent (SchGuard-AI)",
+  "type": "module",
+  "bin": {
+    "schguard": "./dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "cli": "node dist/src/cli.js"
+  },
+  "keywords": [
+    "lceda",
+    "easyeda",
+    "eda",
+    "schematic-review",
+    "ai-agent",
+    "hardware",
+    "drc",
+    "eprj3"
+  ],
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
