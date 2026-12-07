@@ -95,10 +95,23 @@ export interface ReviewFinding {
   evidence: string;
   recommendation: string;
   autoFixable: boolean;
+  sourceEngine?: 'deterministic' | 'llm' | 'hybrid';
   suggestedPatch?: {
     action: string;
     params: Record<string, unknown>;
   };
+}
+
+export interface LlmRunMetadata {
+  providerId: string;
+  vendorName: string;
+  model: string;
+  durationMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  llmFindingsAdded: number;
+  specCardsInjected: string[];
+  error?: string;
 }
 
 export interface AuditReport {
@@ -106,6 +119,7 @@ export interface AuditReport {
   version: string;
   timestamp: string;
   source: string;
+  llm?: LlmRunMetadata;
   summary: {
     componentCount: number;
     netCount: number;

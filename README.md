@@ -65,9 +65,13 @@ node dist/src/cli.js sessions
 node dist/src/cli.js inspect --session <session-id>
 node dist/src/cli.js inspect --netlist tests/fixtures/sample1_buggy_555.net
 
-# 4. 运行深度电气审图并输出 Markdown / JSON 报告
-node dist/src/cli.js audit --session <session-id> --format markdown
+# 4. 运行深度电气审图并输出 Markdown / HTML / JSON 报告（支持接入 10 家全球模型厂商）
 node dist/src/cli.js audit --netlist tests/fixtures/sample1_buggy_555.net --format markdown
+node dist/src/cli.js audit --netlist tests/fixtures/sample2_mcu_multirail.net --provider mock --format html --out reports/sample2.html
+
+# 5. 查看支持的 10 家全球大模型厂商配置状态，一键跑多模型横向评测榜单
+node dist/src/cli.js providers
+node dist/src/cli.js benchmark --providers mock --out reports/benchmark.md
 ```
 
 ---
@@ -76,10 +80,10 @@ node dist/src/cli.js audit --netlist tests/fixtures/sample1_buggy_555.net --form
 
 详细量化验收清单与实时完成度见 **[ACCEPTANCE.md](./ACCEPTANCE.md)**：
 
-- [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2 网表解析器、电源树与电压域自动推导、子电路切片、首批 6 大审查域确定性规则与自动化测试
-- [ ] **M2 跨手册 LLM 推理**：Datasheet Spec Card 规范库、多厂商 LLM 统一适配层（计划实测 10 家全球厂商）与 HTML 可视化报告
+- [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2 网表解析器、电源树与电压域自动推导、子电路切片、6 大审查域确定性规则与自动化测试
+- [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层（DeepSeek / Qwen / GLM / Kimi / Doubao / MiniMax / Gemini / Claude / OpenAI / Mistral）、防幻觉双引擎合并、单文件自包含 HTML 可视化审查报告、一键多模型评测 Runner
 - [ ] **M3 事务化自动修复闭环**：Patch Plan 生成、基于引脚几何的安全自动布线/换料补丁、操作快照与冲突自动回滚、严格 DRC 二次复验
-- [ ] **M4 测试案例与多模型横评**：完善 3 组可运行 `.eprj3` 真实工程（含正常 + 异常场景）与多模型评测榜单
+- [ ] **M4 完整 `.eprj3` 测试案例与十家模型实测榜单**：补齐 3 组真实 `.eprj3` 工程与各厂商线上实测验证记录
 
 ---
 

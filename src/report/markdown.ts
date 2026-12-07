@@ -14,9 +14,12 @@ export function renderMarkdownReport(report: AuditReport): string {
   lines.push(`- **审查来源**：\`${report.source}\``);
   lines.push(`- **生成时间**：\`${report.timestamp}\``);
   lines.push(`- **工程规模**：${report.summary.componentCount} 颗器件 / ${report.summary.netCount} 条网络 / ${report.summary.powerRailCount} 条电源轨 / ${report.summary.sliceCount} 个子电路切片`);
-  lines.push(
-    `- **缺陷汇总**：共 **${report.summary.findingsTotal}** 项（🔴 Critical: ${report.summary.critical} · 🟠 Error: ${report.summary.error} · 🟡 Warning: ${report.summary.warning} · 🔵 Info: ${report.summary.info}），其中 **${report.summary.autoFixableCount}** 项支持自动补丁修复`
-  );
+  lines.push(`- **缺陷汇总**：共 **${report.summary.findingsTotal}** 项（🔴 Critical: ${report.summary.critical} · 🟠 Error: ${report.summary.error} · 🟡 Warning: ${report.summary.warning} · 🔵 Info: ${report.summary.info}），其中 **${report.summary.autoFixableCount}** 项支持自动补丁修复`);
+  if (report.llm) {
+    lines.push(
+      `- **跨手册 LLM 推理**：${report.llm.vendorName} (\`${report.llm.model}\`) · 耗时 ${report.llm.durationMs}ms · 注入规格卡 ${report.llm.specCardsInjected.length} 份 · 新增语义发现 +${report.llm.llmFindingsAdded}${report.llm.error ? `（降级提示：${report.llm.error}）` : ''}`
+    );
+  }
   lines.push('');
 
   lines.push(`## 一、电源树与电压域推导`);

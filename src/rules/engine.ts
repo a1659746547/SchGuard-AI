@@ -362,6 +362,142 @@ function checkI2cPullups(graph: SemanticGraph, findings: ReviewFinding[]) {
   }
 }
 
+function checkUartCrossover(graph: SemanticGraph, findings: ReviewFinding[]) {
+  for (const net of Object.values(graph.nets)) {
+    const txPins = net.pins.filter((p) => /\b(TX|TXD|UART\d*_TX|USART\d*_TX)\b/i.test(p.pinName));
+    const rxPins = net.pins.filter((p) => /\b(RX|RXD|UART\d*_RX|USART\d*_RX)\b/i.test(p.pinName));
+
+    const uniqueTxDevs = new Set(txPins.map((p) => p.designator));
+    const uniqueRxDevs = new Set(rxPins.map((p) => p.designator));
+
+    if (uniqueTxDevs.size >= 2 && uniqueRxDevs.size === 0) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'BUS-UART-TX-TO-TX',
+        domain: 'bus_protocol',
+        severity: 'critical',
+        title: `UART 网络 ${net.name} 出现 TX-to-TX 直连冲突 (${Array.from(uniqueTxDevs).join(' ↔ ')})`,
+        designators: Array.from(uniqueTxDevs),
+        nets: [net.name],
+        evidence: `网络 ${net.name} 将多个器件的发送端 (${txPins.map((p) => `${p.designator}.${p.pinName}`).join(', ')}) 直接短接在一起，既无法收发通信，还会造成双推挽输出对顶拉大电流。`,
+        recommendation: '请将 UART 通信对端的 TX 与 RX 交叉连接（A.TX ↔ B.RX，A.RX ↔ B.TX）。',
+        autoFixable: true,
+        suggestedPatch: { action: 'SWAP_UART_TX_RX', params: { netName: net.name, designators: Array.from(uniqueTxDevs) } }
+      });
+    } else if (uniqueRxDevs.size >= 2 && uniqueTxDevs.size === 0) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'BUS-UART-RX-TO-RX',
+        domain: 'bus_protocol',
+        severity: 'error',
+        title: `UART 网络 ${net.name} 出现 RX-to-RX 直连（无发送驱动端）`,
+        designators: Array.from(uniqueRxDevs),
+        nets: [net.name],
+        evidence: `网络 ${net.name} 仅连接了多个接收端 (${rxPins.map((p) => `${p.designator}.${p.pinName}`).join(', ')})，缺少 TX 驱动源。`,
+        recommendation: '请检查 UART 交叉连接关系，确保 TX 与 RX 配对。',
+        autoFixable: true
+      });
+    }
+  }
+}
+
+function checkCrossVoltageDomainSignals(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const powerAndGround = new Set([
+    ...graph.groundNets,
+    ...graph.powerRails.map((r) => r.netName)
+  ]);
+
+  for (const net of Object.values(graph.nets)) {
+    if (powerAndGround.has(net.name)) continue;
+
+    // Gather active ICs attached to this signal net (excluding passive resistors/caps/level shifters)
+    const icParticipants: Array<{ designator: string; nomV: number; maxV: number; rail: string; partName: string }> = [];
+    const seen = new Set<string>();
+    for (const pin of net.pins) {
+      if (seen.has(pin.designator)) continue;
+      seen.add(pin.designator);
+      const comp = graph.components[pin.designator];
+      if (!comp || comp.category !== 'ic') continue;
+      // Skip explicit level shifters / optocouplers / isolators
+      if (/TXS010|TXB010|SN74LVC|74HCT|ADUM|PC817|ISO/i.test(`${comp.partName} ${comp.value}`)) continue;
+      const vDom = graph.componentVoltages[comp.designator];
+      if (!vDom) continue;
+      icParticipants.push({
+        designator: comp.designator,
+        nomV: vDom.nomV,
+        maxV: vDom.maxV,
+        rail: vDom.rail,
+        partName: comp.partName
+      });
+    }
+
+    if (icParticipants.length < 2) continue;
+    icParticipants.sort((a, b) => a.nomV - b.nomV);
+    const low = icParticipants[0];
+    const high = icParticipants[icParticipants.length - 1];
+
+    // Significant voltage domain mismatch (>= 1.2V difference, e.g., 5V <-> 3.3V or 3.3V <-> 1.8V)
+    if (high.nomV - low.nomV >= 1.2) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'PWR-CROSS-DOMAIN-IO',
+        domain: 'power_voltage',
+        severity: 'critical',
+        title: `跨电压域直连风险：网络 ${net.name} 将 ${high.designator}(${high.rail}=${high.nomV}V) 与 ${low.designator}(${low.rail}=${low.nomV}V) 直接相连`,
+        designators: [low.designator, high.designator],
+        nets: [net.name],
+        evidence: `${high.designator} (${high.partName}) 工作在 ${high.nomV}V 电压域，${low.designator} (${low.partName}) 工作在 ${low.nomV}V 电压域，两者在信号网 ${net.name} 上未经电平转换或分压电阻直接相连，可能导致低压器件 IO 钳位二极管过流烧毁或高电平逻辑门限不兼容。`,
+        recommendation: `在 ${net.name} 路径上增加双向电平转换器（如 TXS0102 / BSS138 MOS 电路）或确认低压引脚具备对应耐压容忍度。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
+function checkMcuDecoupling(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const mcuPattern = /\b(STM32|ESP32|GD32|AIR32|RP2040|ATMEGA|NRF52|CH32)/i;
+  for (const comp of Object.values(graph.components)) {
+    if (comp.category !== 'ic') continue;
+    if (!mcuPattern.test(`${comp.partName} ${comp.value}`)) continue;
+
+    const vDom = graph.componentVoltages[comp.designator];
+    if (!vDom) continue;
+    const pwrNet = graph.nets[vDom.rail];
+    if (!pwrNet) continue;
+
+    // Look for at least one decoupling capacitor (typically 10nF~1uF, or any cap between power rail and GND)
+    let hasDecouplingCap = false;
+    for (const peer of pwrNet.pins) {
+      const peerComp = graph.components[peer.designator];
+      if (!peerComp || peerComp.category !== 'capacitor') continue;
+      const otherNets = Object.values(graph.componentNets[peerComp.designator] || {}).filter((n) => n !== vDom.rail);
+      if (otherNets.some((n) => isGroundNet(graph, n))) {
+        hasDecouplingCap = true;
+        break;
+      }
+    }
+
+    if (!hasDecouplingCap) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'MCU-MISSING-DECOUPLING',
+        domain: 'mcu_minimal_system',
+        severity: 'error',
+        title: `主控 ${comp.designator} (${comp.partName}) 供电轨 ${vDom.rail} 缺少电源去耦电容`,
+        designators: [comp.designator],
+        nets: [vDom.rail],
+        evidence: `主控 ${comp.designator} 的供电网络 ${vDom.rail} 与 GND 之间未检测到任何去耦电容（典型需每组 VDD/VSS 配 100nF X7R 电容），高频开关噪声易导致死机、ADC 漂移或复位异常。`,
+        recommendation: `在 ${comp.designator} 的 ${vDom.rail} 与 GND 之间就近补接至少一颗 100nF (0603/0805, ≥16V) 去耦电容。`,
+        autoFixable: true,
+        suggestedPatch: {
+          action: 'ADD_DECOUPLING_CAP',
+          params: { designator: comp.designator, powerNet: vDom.rail, capacitance: '100nF', lcscId: 'C28233' }
+        }
+      });
+    }
+  }
+}
+
 function checkMissingMetadata(graph: SemanticGraph, findings: ReviewFinding[]) {
   if (graph.missingParamComponents.length === 0) return;
   findings.push({
@@ -387,6 +523,9 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkPartCategoryMismatch(graph, findings);
   checkLedPolarity(graph, findings);
   checkI2cPullups(graph, findings);
+  checkUartCrossover(graph, findings);
+  checkCrossVoltageDomainSignals(graph, findings);
+  checkMcuDecoupling(graph, findings);
   checkMissingMetadata(graph, findings);
 
   const counts = {

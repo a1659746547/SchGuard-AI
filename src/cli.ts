@@ -1,11 +1,24 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  DEFAULT_BENCHMARK_CASES,
+  renderBenchmarkMarkdown,
+  runMultiModelBenchmark
+} from './benchmark/runner.js';
 import { EdaBridge } from './eda/bridge.js';
 import { parseProtel2Netlist } from './eda/netlist.js';
 import { buildSemanticGraph } from './graph/semantic-graph.js';
-import { runDeterministicAudit } from './rules/engine.js';
+import {
+  PROVIDER_PRESETS,
+  listConfiguredProviders,
+  resolveProvider,
+  type ResolvedProviderConfig
+} from './llm/providers.js';
+import { enhanceAuditWithLlm } from './llm/reviewer.js';
+import { renderHtmlReport } from './report/html.js';
 import { renderMarkdownReport } from './report/markdown.js';
+import { runDeterministicAudit } from './rules/engine.js';
 
 function parseArgs(argv: string[]) {
   const command = argv[0] || 'help';
@@ -27,15 +40,17 @@ function parseArgs(argv: string[]) {
 }
 
 function printHelp() {
-  console.log(`SchGuard-AI v0.1.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
+  console.log(`SchGuard-AI v0.2.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
 
 Usage:
   schguard doctor                                检查本机嘉立创 EDA CLI 与桥接状态
   schguard sessions                              列出当前运行中的嘉立创 EDA 会话
-  schguard inspect --session <id>                从实时会话提取语义图、电源树与子电路切片
-  schguard inspect --netlist <file.net>          从离线 Protel2 网表提取语义图与电源树
-  schguard audit   --session <id> [--format markdown|json] [--out <file>]
-  schguard audit   --netlist <file.net> [--format markdown|json] [--out <file>]
+  schguard providers                             列出支持的 10 家全球模型厂商及环境变量配置状态
+  schguard inspect --session <id> | --netlist <file.net>
+  schguard audit   --session <id> | --netlist <file.net>
+                   [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
+                   [--format markdown|html|json] [--out <file>]
+  schguard benchmark [--providers all|mock|deepseek,qwen,...] [--model <name>] [--out <report.md>]
 `);
 }
 
@@ -90,6 +105,17 @@ async function main() {
     return;
   }
 
+  if (command === 'providers') {
+    console.log('支持的 10 家全球模型厂商 (+ offline mock):\n');
+    for (const p of Object.values(PROVIDER_PRESETS)) {
+      const configured = p.id === 'mock' ? 'built-in' : process.env[p.apiKeyEnv] ? '✅ 已配置' : '⬜ 未配置';
+      console.log(
+        `  ${p.id.padEnd(10)} | ${p.vendorName.padEnd(26)} | 默认模型: ${p.defaultModel.padEnd(26)} | ENV: ${p.apiKeyEnv.padEnd(18)} | ${configured}`
+      );
+    }
+    return;
+  }
+
   if (command === 'inspect') {
     const { graph } = await loadGraphFromFlags(flags);
     console.log(JSON.stringify(graph, null, 2));
@@ -98,9 +124,24 @@ async function main() {
 
   if (command === 'audit') {
     const { graph, source } = await loadGraphFromFlags(flags);
-    const report = runDeterministicAudit(graph, source);
+    let report = runDeterministicAudit(graph, source);
+
+    if (flags.provider) {
+      const providerConfig = resolveProvider(flags.provider, {
+        apiKey: flags['api-key'],
+        model: flags.model,
+        baseUrl: flags['base-url']
+      });
+      report = await enhanceAuditWithLlm(graph, report, providerConfig);
+    }
+
     const format = (flags.format || 'markdown').toLowerCase();
-    const output = format === 'json' ? JSON.stringify(report, null, 2) : renderMarkdownReport(report);
+    const output =
+      format === 'json'
+        ? JSON.stringify(report, null, 2)
+        : format === 'html'
+          ? renderHtmlReport(report)
+          : renderMarkdownReport(report);
 
     if (flags.out) {
       const outPath = path.resolve(flags.out);
@@ -109,6 +150,44 @@ async function main() {
       console.log(`审查报告已保存至: ${outPath}`);
     } else {
       console.log(output);
+    }
+    return;
+  }
+
+  if (command === 'benchmark') {
+    const spec = flags.providers || 'all';
+    let configs: ResolvedProviderConfig[] = [];
+    if (spec === 'all') {
+      configs = listConfiguredProviders();
+      if (configs.length === 0) {
+        console.log('未检测到任何已配置 API Key 的在线模型厂商，自动回退使用内置 mock 评测演示（可用 --providers deepseek,qwen 指定）。');
+        configs = [resolveProvider('mock')];
+      }
+    } else {
+      const ids = spec.split(',').map((s) => s.trim()).filter(Boolean);
+      for (const id of ids) {
+        configs.push(
+          resolveProvider(id, {
+            apiKey: flags['api-key'],
+            model: ids.length === 1 ? flags.model : undefined,
+            baseUrl: ids.length === 1 ? flags['base-url'] : undefined
+          })
+        );
+      }
+    }
+
+    const benchReport = await runMultiModelBenchmark(configs, DEFAULT_BENCHMARK_CASES);
+    const md = renderBenchmarkMarkdown(benchReport);
+
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, md, 'utf8');
+      const jsonPath = outPath.replace(/\.md$/i, '.json');
+      fs.writeFileSync(jsonPath, JSON.stringify(benchReport, null, 2), 'utf8');
+      console.log(`多模型评测报告已保存至:\n  Markdown: ${outPath}\n  JSON:     ${jsonPath}`);
+    } else {
+      console.log(md);
     }
     return;
   }
