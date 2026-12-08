@@ -77,18 +77,18 @@ export async function applyNvidiaStyleAnnotations(
   });
 
   const noteLines: string[] = [
-    'POWER TOPOLOGY & ENGINEERING NOTES',
+    '电源拓扑与工程设计注释（POWER TOPOLOGY & DESIGN NOTES）',
     '--------------------------------------------------',
-    'Power Rails:',
-    ...(powerLines.length ? powerLines : ['  * (Single / unnamed rail)']),
+    '电源轨拓扑：',
+    ...(powerLines.length ? powerLines : ['  * （单电源轨或未命名）']),
     '',
-    'Design Rules & Formulas:',
+    '关键公式与工程备注：',
     ...styleAudit.designNotes.slice(0, 5).map((n) => `  - ${n}`),
     '',
-    `Readability Score: ${styleAudit.readabilityScore}/100  |  Verified by SchGuard-AI`
+    `大厂规范可读性评分：${styleAudit.readabilityScore}/100  ｜  SchGuard-AI 自动核验`
   ];
 
-  const titleText = (pageTitle || `${graph.projectName || 'SCHEMATIC'} — ENTERPRISE STANDARD`).toUpperCase();
+  const titleText = pageTitle || `${graph.projectName || '原理图'} — 跨 8 大厂工业规范版`;
 
   const script = `
     const boxes = __CLI__.args.boxes || [];
@@ -134,7 +134,7 @@ export async function applyNvidiaStyleAnnotations(
     // 1. Centered bold page header at top of A4 sheet (x=800, y=1020; keep safely inside A4 border y<=1060)
     try {
       const hdr = await eda.sch_PrimitiveText.create(
-        800, 1020, titleText, 0, '#0F172A', 'Arial', 24, true, false, false, 4
+        800, 1020, titleText, 0, '#0F172A', 'Microsoft YaHei', 22, true, false, false, 4
       );
       if (hdr && hdr.getState_PrimitiveId) createdIds.push(hdr.getState_PrimitiveId());
     } catch (e) {}
@@ -188,7 +188,7 @@ export async function applyNvidiaStyleAnnotations(
       if (rect && rect.getState_PrimitiveId) createdIds.push(rect.getState_PrimitiveId());
 
       const label = await eda.sch_PrimitiveText.create(
-        minX + 8, maxY + 18, box.title, 0, box.color || '#1E293B', 'Arial', 12, true, false, false, 3
+        minX + 8, maxY + 18, box.title, 0, box.color || '#1E293B', 'Microsoft YaHei', 12, true, false, false, 3
       );
       if (label && label.getState_PrimitiveId) createdIds.push(label.getState_PrimitiveId());
       boxesDrawn++;
@@ -217,7 +217,7 @@ export async function applyNvidiaStyleAnnotations(
           line,
           0,
           isHeader ? '#0F172A' : '#334155',
-          'Arial',
+          'Microsoft YaHei',
           isHeader ? 12 : 9,
           isHeader,
           false,

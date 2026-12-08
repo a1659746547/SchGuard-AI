@@ -599,32 +599,32 @@ async function main() {
     }
     async function drawBox(minX, minY, maxX, maxY, title, color, dashed) {
       await eda.sch_PrimitiveRectangle.create(minX, maxY, maxX - minX, maxY - minY, 4, 0, color, 'none', 1, dashed ? 1 : 0, null, null);
-      await eda.sch_PrimitiveText.create(minX + 8, maxY + 14, title, 0, color, 'Arial', 12, true, false, false, 3);
+      await eda.sch_PrimitiveText.create(minX + 8, maxY + 14, title, 0, color, 'Microsoft YaHei', 12, true, false, false, 3);
     }
     await eda.sch_PrimitiveText.create(
       800, 1020,
-      'ESP32-S3 AI VOICE ASSISTANT V3  —  LIPO CHARGER + AUTO PATH + SPI TFT COLOR LCD',
-      0, '#0F172A', 'Arial', 19, true, false, false, 4
+      'ESP32-S3 AI 语音对话开发板 V3 — 锂电充放电 + 自动路径切换 + SPI 彩屏原理图',
+      0, '#0F172A', 'Microsoft YaHei', 19, true, false, false, 4
     );
-    await drawBox(60, 585, 525, 955, '01. USB TYPE-C 5V INPUT & ESD PROTECTION (90R DIFF)', '#0369A1', true);
-    await drawBox(60, 380, 525, 558, '02A. TP4056 LIPO CHARGER (600mA) & BATTERY', '#B45309', true);
-    await drawBox(60, 95, 525, 335, '02B. AUTO POWER PATH (AO3401/1N5819) & ME6211 3V3', '#C2410C', true);
-    await drawBox(550, 430, 1060, 955, '03. ESP32-S3-WROOM-1-N16R8 AI CORE & RESET/BOOT', '#1D4ED8', true);
-    await drawBox(550, 95, 875, 385, '04. 2.0" SPI TFT COLOR LCD (ST7789 8P) & AI LED', '#0F766E', true);
-    await drawBox(1090, 700, 1545, 955, '05. I2S MEMS DIGITAL MIC (INMP441)', '#6D28D9', true);
-    await drawBox(1090, 430, 1545, 665, '06. I2S CLASS-D AMP (MAX98357A) & SPK', '#BE123C', true);
-    await drawBox(900, 250, 1545, 385, '07. POWER TOPOLOGY & ENGINEERING NOTES (V3)', '#0F172A', false);
+    await drawBox(60, 585, 525, 955, '01. USB Type-C 5V 输入与 ESD 静电防护（90Ω 差分）', '#0369A1', true);
+    await drawBox(60, 380, 525, 558, '02A. TP4056 单节锂电充电管理（600mA）与电池接口', '#B45309', true);
+    await drawBox(60, 95, 525, 335, '02B. 自动电源路径切换（AO3401A/1N5819）与 ME6211 3.3V 稳压', '#C2410C', true);
+    await drawBox(550, 430, 1060, 955, '03. ESP32-S3-WROOM-1-N16R8 AI 主控核心与复位 / 唤醒', '#1D4ED8', true);
+    await drawBox(550, 95, 875, 385, '04. 2.0 寸 SPI 彩屏接口（ST7789 8P）与 AI 状态灯', '#0F766E', true);
+    await drawBox(1090, 700, 1545, 955, '05. I2S 全向数字 MEMS 麦克风（INMP441 左声道）', '#6D28D9', true);
+    await drawBox(1090, 430, 1545, 665, '06. I2S D 类数字功放（MAX98357A）与喇叭接口', '#BE123C', true);
+    await drawBox(900, 250, 1545, 385, '07. 电源拓扑与工程设计注释（8 大厂工业规范）', '#0F172A', false);
     const notes = [
-      'POWER TREE: USB-C VBUS_5V -> TP4056 (I_CHG=1200V/2k=600mA) -> VBAT_3V7 -> AO3401A/1N5819 -> VSYS_PWR -> ME6211 -> VDD_3V3_SYS',
-      'AUTO PATH:  USB plugged => D2 feeds VSYS & Q1 OFF (zero backfeed); Unplugged => Q1 ON (low-loss LiPo power)',
-      'LOW-DROP:   ME6211C33 (Dropout <0.25V) replaces AMS1117 so 3.7V LiPo (3.0-4.2V) runs 3.3V cleanly without brownout',
-      'SPI TFT:    ST7789 8P (SCLK=IO12, MOSI=IO11, RES_N=IO10, DC=IO9, CS_N=IO14, BLK=IO13) for AI face & captions',
-      'AUDIO I2S:  INMP441 (WS=IO4, SCK=IO5, SD=IO6, L/R=GND) | MAX98357A (DIN=IO7, BCLK=IO15, LRC=IO16, 12dB)',
-      'STANDARDS:  100mil Grid | Up-Power/Down-GND | Merged Decoupling | Sandwiched GND Cleared | Single-Project Page'
+      '电源拓扑：USB-C VBUS_5V → TP4056 (I_CHG=1200V/2k=600mA) → VBAT_3V7 → AO3401A/1N5819 → VSYS_PWR → ME6211 → VDD_3V3_SYS',
+      '边充边用：插 USB 时 D2 供电给 VSYS 且拉高 Q1 栅极彻底防倒灌；拔掉 USB 后 Q1 导通，锂电池低损耗无缝供电',
+      '低压差稳压：选用 ME6211C33（压差 <0.25V）替代 AMS1117，确保单节 3.7V 锂电（3.0~4.2V）全程稳定输出 3.3V',
+      'SPI 彩屏：ST7789 8P（SCLK=IO12, MOSI=IO11, RES_N=IO10, DC=IO9, CS_N=IO14, BLK=IO13），显示 AI 表情与字幕',
+      'I2S 音频：INMP441 麦（WS=IO4, SCK=IO5, SD=IO6, L/R=GND）｜MAX98357A 功放（DIN=IO7, BCLK=IO15, LRC=IO16, 12dB）',
+      '绘图规范：100mil 栅格对齐｜上正下负标准 Power/Ground 符号｜去耦电容就近硬连｜夹缝 GND 避让｜原生严格 DRC=0'
     ];
     let ny = 368;
     for (const line of notes) {
-      await eda.sch_PrimitiveText.create(912, ny, line, 0, '#334155', 'Arial', 8.0, false, false, false, 1);
+      await eda.sch_PrimitiveText.create(912, ny, line, 0, '#334155', 'Microsoft YaHei', 8.2, false, false, false, 1);
       ny -= 18;
     }
     await new Promise(r => setTimeout(r, 1200));
