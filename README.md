@@ -39,6 +39,18 @@
 
 ---
 
+## 三种使用形态（离线智能体 / 大模型增强 / Agent Skill）
+
+`SchGuard-AI` 采用 **「独立 CLI 智能体 + 标准 Agent Skill」二合一架构**，用户可按需任选以下三种方式使用：
+
+| 使用形态 | 是否需要外部 AI / API Key | 核心能力与适用场景 | 典型用法 |
+| --- | --- | --- | --- |
+| **1. 纯离线独立智能体模式**<br>（`schguard CLI` 本地确定性引擎） | **不需要**（零费用、零幻觉、毫秒级响应） | 离线直读 `.eprj3` 或直连已打开的嘉立创 EDA 窗口，完成多级电源树推导、7 大域确定性审图（含 8 厂规则 + 18 张芯片规格卡）、SVG 电源拓扑 HTML 报告、事务化自动修图（带快照回滚）与大厂虚线框美化 | `schguard audit --session <id> --style-audit --format html`<br>`schguard fix --session <id> --apply --nvidia-style` |
+| **2. 大模型深度增强模式**<br>（`schguard CLI` 内置 10 家 LLM 直连） | **需配置 1 个模型 API Key**<br>（DeepSeek / 通义千问 / 智谱 / Kimi / 豆包 / MiniMax / OpenAI / Claude / Gemini / Grok） | 在确定性引擎基础上，自动将子电路切片 + 电源树 + 芯片规格卡送入大模型做跨手册深度语义推理，排查冷门芯片启动时序、复杂总线/协议冲突等长尾隐性坑；支持一键跑多模型横向评测榜单 | `schguard audit --session <id> --provider deepseek`<br>`schguard benchmark --providers deepseek,qwen,gemini` |
+| **3. AI 助手加载 `SKILL.md` 模式**<br>（Antigravity / Claude Code / Cursor / Codex） | 复用你正在使用的 AI 助手 | **自然语言一站式审图、修图、美化，以及「从零按大厂规范画原理图」**：AI 助手加载 [SKILL.md](./SKILL.md) 后，会严格遵守跨 8 大厂 16 条铁律、上正下负标准 Power/Ground 符号、同侧多脚总线合并与单窗复用防泄漏规范，直接驱动嘉立创 EDA 画图并调用 `schguard` 自动验收 | 把 `SKILL.md` 放入助手的 `skills` 目录后直接对话：<br>「帮我审一下当前原理图并修好」或「画一张 ESP32-S3 AI 语音对话原理图」 |
+
+---
+
 ## 快速开始
 
 ### 环境要求
@@ -108,6 +120,12 @@ node scripts/e2e-live-demo.mjs
 | --- | --- |
 | ![修复前原理图](./docs/assets/e2e-before.png) | ![修复并规范化后原理图](./docs/assets/e2e-after.png) |
 
+### 按 8 大厂铁律从零真机建图样板（ESP32-S3 AI 语音对话开发板）
+
+通过 `SKILL.md` 驱动嘉立创 EDA 专业版一键生成（脚本见 [`scripts/build-esp32s3-ai-voice.mjs`](./scripts/build-esp32s3-ai-voice.mjs)）：全图强制标准 `Power`(朝上)/`Ground`(朝下/侧向) 符号、同侧多脚总线合并、6 色虚线功能分区框 + 右下大厂工程注记框，**原生严格 DRC `0 Error`，`SchGuard-AI` 审图 `0 Critical / 0 Error / 0 Warning`，可读性 `100/100`**：
+
+![ESP32-S3 AI 语音对话开发板原理图](./docs/assets/esp32s3-ai-voice-schematic.png)
+
 ---
 
 ## 验收目标与开发进度
@@ -117,7 +135,7 @@ node scripts/e2e-live-demo.mjs
 - [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）与离线 `.eprj3`/`.esch2` 解析器、多级有向电源树与子电路切片、6 大电气规则域
 - [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化报告、一键多模型评测 Runner
 - [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、宽符号修剪与 `NetLabel` 级联保护、操作前快照与冲突 100% 原子回滚、原生严格 DRC 门禁复验
-- [x] **M4/M5/M6 跨 8 大厂原理图工程规范与实战规则库**：融合 NVIDIA/Antmicro、乐鑫、ST、Nordic、树莓派、TI、Google Coral、Radxa 8 家大厂官方原理图，新增多路电源防倒灌、ESP32 `CHIP_PU` RC 延迟、USB ESD 防护、无源晶振负载电容、差分对命名等规则；扩展 `nRF52840`/`TLV62569`/`CP2102N`/`ME6211`/`TPS2051` 规格卡；新增 Case 4 物联网板案例、`SKILL.md` 12 条大厂画图铁律与 24/24 自动化测试全绿
+- [x] **M4~M7 跨 8 大厂全册实读规则库与真机建图闭环**：100% 逐页实读 NVIDIA/Antmicro、乐鑫、ST (16p)、Nordic (12p)、树莓派、TI (32p)、Google Coral (19p)、Radxa (32p) 全部 8 家大厂原版原理图，新增电平转换 `VCCA≤VCCB`、STM32 `VCAP`、LDO 高压差热耗、MicroSD 上拉、多路防倒灌、ESP32 EN RC、USB ESD、晶振负载电容等 8 条大厂硬核规则；扩展至 18 张芯片规格卡、`SKILL.md` 16 条铁律 + 零僵尸窗口规范 + 上正下负 Power/Ground 标准符号规范；新增 ESP32-S3 AI 语音对话板真机建图样板与 **29/29 自动化测试全绿**
 - [ ] **终审冲刺**：填入真实 API Key 运行多厂商 `benchmark` 落盘实测榜单 + 录制全流程演示视频
 
 ---
