@@ -15,7 +15,7 @@
 2. **USB-C / 电源接口与裕量不足**：如 Type-C 受电口漏接 `5.1kΩ` `CC1/CC2` 下拉电阻（导致 C-to-C 线无 5V 输出）、滤波电容额定耐压或 DC-Bias 降额裕量不足；
 3. **总线协议与最小系统硬伤**：I2C 忘加上拉电阻、UART `TX-TX / RX-RX` 未交叉、MCU 电源去耦或复位滤波缺失；
 4. **选型张冠李戴与极性反接**：模糊检索导致器件品类/封装与符号不符（如误将保险丝当贴片电容、二极管当三极管），或 LED / 二极管 / 防反接 MOS 方向错误；
-5. **AI/人工画图杂乱、难以阅读与交接**：缺乏顶层系统框图、电源树层级混乱、功能区无虚线分组、网络命名不规范（裸 `VCC`/`VDD`、低有效信号缺 `_N`/`*` 后缀）且无关键计算公式备注。`SchGuard-AI` 深度参考 **NVIDIA Jetson Orin NX 官方载板（`P3768-A04`）大厂原理图工程规范**，新增第 7 审查域（可读性与工程规范审计）、SVG 系统框图与电源拓扑图自动生成，以及画布实景虚线分区框 + 工程设计注记一键标注。
+5. **AI/人工画图杂乱、难以阅读与交接**：缺乏顶层系统框图、电源树层级混乱、功能区无虚线分组、网络命名不规范（裸 `VCC`/`VDD`、低有效信号缺 `_N`/`*` 后缀）且无关键计算公式备注。`SchGuard-AI` 深度融合 **8 家顶级硬件大厂官方参考设计**（**NVIDIA `P3768-A04`/Antmicro、乐鑫 `ESP32-S3`/`ESP32-P4`、ST `STM32H747I-DISCO`、Nordic `nRF52840/5340-DK`、树莓派 `CM4IO/CM5IO`、TI `BeagleBone AI-64`、Google Coral、Radxa `ROCK 5B`**），内置跨大厂硬件工程知识库、多路电源防倒灌/ESP32 EN RC 延迟/USB ESD/晶振负载电容审查规则、SVG 系统框图与电源拓扑图自动生成，以及画布实景虚线分区框 + 工程设计注记一键标注。
 
 ---
 
@@ -89,13 +89,14 @@ node scripts/e2e-live-demo.mjs
 
 ---
 
-## 三组可运行测试案例与预期结果（`examples/`）
+## 四组可运行测试案例与预期结果（`examples/`）
 
 | 测试案例 | 场景类型 | 一键运行命令 | 预期结果 |
 | --- | --- | --- | --- |
 | **[案例 1](./examples/case1_usbc_555/README.md)**<br>Type-C 锂电 555 呼吸灯板 | 正常 · 电源与接口排雷 | `node dist/src/cli.js audit --netlist examples/case1_usbc_555/board.net` | 自动推导 `VBUS_5V → TP4056 → VBAT → SW1 → VCC` 多级电源树；精准检出 5 类（6 条）Critical 缺陷（缺 CC1/CC2 5.1kΩ、3.7V 驱 NE555 欠压、4V 电容过压、F0805 保险丝误当电容、LED1 反接）并全部生成自动补丁 |
-| **[案例 2](./examples/case2_mcu_multirail/README.md)**<br>多压域 STM32+FUSB302 综合板 | 正常 · 复杂多压域 MCU | `node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --provider mock --format html --out reports/case2.html` | 自动推导 `VBUS_5V → AMS1117-3.3 → 3V3`；检出 5V/3.3V 跨压域直连、I2C 缺上拉、UART TX-to-TX/RX-to-RX 冲突、STM32 缺去耦电容及跨手册 LLM 补充的 `BOOT0` 提醒 |
+| **[案例 2](./examples/case2_mcu_multirail/README.md)**<br>多压域 STM32+FUSB302 综合板 | 正常 · 复杂多压域 MCU | `node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --style-audit --provider mock --format html --out reports/case2_nvidia.html` | 自动推导 `VBUS_5V → AMS1117-3.3 → 3V3`；检出 5V/3.3V 跨压域直连、I2C 缺上拉、UART TX-to-TX/RX-to-RX 冲突、STM32 缺去耦电容及跨手册 LLM 补充的 `BOOT0` 提醒 |
 | **[案例 3](./examples/case3_abnormal_eprj3/README.md)**<br>残缺 `.eprj3` 工程与空图边界 | 异常 · 鲁棒性与降级 | `node dist/src/cli.js audit --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3` | 无需启动 EDA 离线直读 `.eprj3`/`.esch2`；检出悬空 `CC2` 与错阻值 `10kΩ` 的 `R1`（规划原地换 `5.1kΩ`），对无耐压私有符号 `C99` 保守降级提示 `DATA-MISSING-METADATA`；空工程返回 0 报错 |
+| **[案例 4](./examples/case4_esp32_ble_iot/README.md)**<br>ESP32-S3 + Nordic BLE 双 USB-C 板 | 跨 8 大厂 · 物联网与射频规范 | `node dist/src/cli.js audit --netlist examples/case4_esp32_ble_iot/board.net --style-audit --provider mock --format html --out reports/case4_esp32_ble.html` | 精准检出双 USB-C 并联无防倒灌（`PWR-MULTI-INPUT-BACKFEED`）、ESP32 `CHIP_PU` 缺 RC 延迟复位（`MCU-ESP-EN-RC-MISSING`）、USB D+/D- 缺 ESD（`USB-ESD-MISSING`）、32MHz 无源晶振缺负载电容（`XTAL-LOAD-CAP-MISSING`），并生成 DC-DC/ESP32/BLE 跨大厂工程注记 |
 
 ---
 
@@ -116,7 +117,7 @@ node scripts/e2e-live-demo.mjs
 - [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）与离线 `.eprj3`/`.esch2` 解析器、多级有向电源树与子电路切片、6 大电气规则域
 - [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化报告、一键多模型评测 Runner
 - [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、宽符号修剪与 `NetLabel` 级联保护、操作前快照与冲突 100% 原子回滚、原生严格 DRC 门禁复验
-- [x] **M4/M5 大厂原理图工程规范引擎（NVIDIA `P3768-A04` 范式）**：第 7 审查域可读性评分与命名审计、SVG 系统框图与多级电源拓扑图自动绘制、JLCEDA 画布实景零重叠虚线分区框与公式级工程注记框一键标注（`schguard style` / `--nvidia-style`）、`SKILL.md` 8 条 AI 画图黄金法则、3 组 `examples/` 完整案例与 21/21 自动化测试全绿
+- [x] **M4/M5/M6 跨 8 大厂原理图工程规范与实战规则库**：融合 NVIDIA/Antmicro、乐鑫、ST、Nordic、树莓派、TI、Google Coral、Radxa 8 家大厂官方原理图，新增多路电源防倒灌、ESP32 `CHIP_PU` RC 延迟、USB ESD 防护、无源晶振负载电容、差分对命名等规则；扩展 `nRF52840`/`TLV62569`/`CP2102N`/`ME6211`/`TPS2051` 规格卡；新增 Case 4 物联网板案例、`SKILL.md` 12 条大厂画图铁律与 24/24 自动化测试全绿
 - [ ] **终审冲刺**：填入真实 API Key 运行多厂商 `benchmark` 落盘实测榜单 + 录制全流程演示视频
 
 ---

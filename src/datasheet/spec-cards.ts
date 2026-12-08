@@ -116,9 +116,73 @@ export const BUILTIN_SPEC_CARDS: DatasheetSpecCard[] = [
     supplyMaxV: 20.0,
     requiredPeripherals: [
       '纯受电 (UFP/Sink) 设备必须在 CC1 与 CC2 上各自独立接 5.1kΩ (±1%) 下拉电阻至 GND',
-      'VBUS 入口总电容在未协商 PD 前规范要求 ≤10µF（防浪涌冲击）'
+      'VBUS 入口总电容在未协商 PD 前规范要求 ≤10µF（防浪涌冲击）',
+      '通信型 USB-C 的 D+/D- 与 VBUS 需紧贴母座加低结电容 TVS/ESD（如 LESD5D5.0CT1G / ESD7951ST5G）'
     ],
-    commonPitfalls: ['CC1/CC2 悬空或短接共用一颗 5.1kΩ 电阻均会导致 C-to-C 线缆无法供电']
+    commonPitfalls: ['CC1/CC2 悬空或短接共用一颗 5.1kΩ 电阻均会导致 C-to-C 线缆无法供电', '多路 USB 供电直连无防倒灌会烧毁电脑 USB 口']
+  },
+  {
+    id: 'NRF52_53_BLE',
+    matchPattern: /\bNRF5[234]\d*/i,
+    displayName: 'Nordic nRF52840 / nRF5340 低功耗蓝牙 SoC',
+    category: 'BLE SoC',
+    supplyMinV: 1.7,
+    supplyMaxV: 3.6,
+    ioMaxV: 3.6,
+    fiveVoltTolerantPins: false,
+    requiredPeripherals: [
+      '32MHz 主晶振与 32.768kHz 低速晶振均需配齐对地负载电容（典型 12pF）',
+      'ANT 射频引脚需 50Ω 阻抗微带线与 π 型匹配网络',
+      'VDD 供电建议串联 0Ω 电阻以便微安级功耗测试（参考 Nordic PCA10056）'
+    ],
+    commonPitfalls: ['缺少 32MHz 负载电容会导致 BLE 频偏超标无法建立连接', 'GPIO 耐压上限为 VDD+0.3V，严禁直连 5V 电平']
+  },
+  {
+    id: 'TLV62569_BUCK',
+    matchPattern: /\bTLV62569/i,
+    displayName: 'TLV62569 2A 同步降压 DC-DC (参考乐鑫 ESP32-P4)',
+    category: 'DC-DC Buck',
+    supplyMinV: 2.5,
+    supplyMaxV: 5.5,
+    requiredPeripherals: [
+      'SW 端接 2.2µH 功率电感，VIN 与 VOUT 端各配 10µF~22µF 低 ESR 陶瓷电容',
+      'FB 分压电阻按 V_OUT = 0.6V * (1 + R_FB_H / R_FB_L) 计算，推荐并联 22pF 前馈电容'
+    ],
+    commonPitfalls: ['EN 引脚不可悬空（需经 10kΩ 上拉至 VIN 或由时序控制）']
+  },
+  {
+    id: 'ME6211_SGM2212_LDO',
+    matchPattern: /\b(ME6211|SGM2212|RT9013)/i,
+    displayName: 'ME6211 / SGM2212 低压差 LDO (参考乐鑫开发板)',
+    category: 'LDO',
+    supplyMinV: 3.5,
+    supplyMaxV: 6.0,
+    requiredPeripherals: ['VIN 与 VOUT 就近放置 1µF~10µF 陶瓷电容', 'EN 需经 10kΩ 上拉至 VIN 使能'],
+    commonPitfalls: ['最大输入耐压通常为 6V~6.5V，严禁直接接入 9V/12V PD 电压轨']
+  },
+  {
+    id: 'CP2102N_USB_UART',
+    matchPattern: /\bCP2102/i,
+    displayName: 'CP2102N USB 转串口桥接芯片 (参考 ESP32-S3-DevKitC)',
+    category: 'USB-UART Bridge',
+    supplyMinV: 3.0,
+    supplyMaxV: 5.25,
+    ioMaxV: 3.6,
+    requiredPeripherals: [
+      'VBUS 采样脚需通过 22.1kΩ / 47.5kΩ 分压网络接入（防 5V 过压击穿 VBUS 引脚）',
+      '配合双三极管（L8050）与 DTR/RTS 组成自动下载电路时，建议在原理图旁附真值表'
+    ],
+    commonPitfalls: ['CP2102N 的 VBUS 检测脚在断电时直连 5V 容易超规格，必须加分压电阻']
+  },
+  {
+    id: 'TPS2051_PWR_SWITCH',
+    matchPattern: /\bTPS2051/i,
+    displayName: 'TPS2051 500mA USB 主机限流配电开关 (参考 ESP32-P4)',
+    category: 'Power Switch',
+    supplyMinV: 2.7,
+    supplyMaxV: 5.5,
+    requiredPeripherals: ['OUT 端需配 100µF 储能电容应对 USB 热插拔浪涌，FLG# 需 10kΩ 上拉'],
+    commonPitfalls: ['USB Host VBUS 缺少限流开关在外部短路时会拉垮整板 5V 电源']
   }
 ];
 

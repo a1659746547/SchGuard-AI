@@ -70,7 +70,38 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
     });
   }
 
-  // 3. Auto-generated Engineering Notes (like NVIDIA Page 11/13/14 formulas, I2C addr & placement constraints)
+  // 3. Differential Pair Naming Consistency (NVIDIA / ST / Radxa / Espressif standard: _P/_N, _DP/_DN, or +/-)
+  const netNames = Object.keys(graph.nets);
+  const netSet = new Set(netNames.map((n) => n.toUpperCase()));
+  const orphanDiffNets: string[] = [];
+  for (const name of netNames) {
+    const up = name.toUpperCase();
+    if (up.endsWith('_DP') && !netSet.has(up.replace(/_DP$/, '_DN')) && !netSet.has(up.replace(/_DP$/, '_DM'))) {
+      orphanDiffNets.push(name);
+    } else if (up.endsWith('_DN') && !netSet.has(up.replace(/_DN$/, '_DP'))) {
+      orphanDiffNets.push(name);
+    } else if (/(CSI|DSI|HDMI|PCIE|ETH|MDI|USB).*_P$/.test(up) && !netSet.has(up.replace(/_P$/, '_N'))) {
+      orphanDiffNets.push(name);
+    }
+  }
+  if (orphanDiffNets.length > 0) {
+    penalty += Math.min(8, orphanDiffNets.length * 4);
+    styleFindings.push({
+      id: `STYLE-${styleFindings.length + 1}`,
+      ruleId: 'STYLE-DIFF-PAIR-NAMING',
+      domain: 'schematic_readability',
+      severity: 'info',
+      title: `高速差分对命名未成对闭合：${orphanDiffNets.join(', ')}`,
+      designators: [],
+      nets: orphanDiffNets,
+      evidence: `参考 NVIDIA / ST / Radxa / Espressif 原理图规范，高速差分线必须严格成对命名（如 USB_DP/USB_DM、CSI_DATA0P/CSI_DATA0N、TXD+/TXD-），否则 PCB 阶段无法自动识别差分对与阻抗规则（90Ω USB / 100Ω MIPI/ETH）。`,
+      recommendation: `请检查并统一 ${orphanDiffNets.join(', ')} 的配对负端/正端网络后缀。`,
+      autoFixable: false,
+      sourceEngine: 'deterministic'
+    });
+  }
+
+  // 4. Auto-generated Cross-Vendor Engineering Notes (NVIDIA / Antmicro / Espressif / Nordic / RPi / ST)
   for (const comp of Object.values(graph.components)) {
     const txt = `${comp.partName} ${comp.value}`.toUpperCase();
     if (/TP4056/.test(txt)) {
@@ -79,12 +110,22 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
       designNotes.push(`[${comp.designator} FUSB302B] I2CADDR: 7'h22; Place 2.2k-10k pull-ups on SDA/SCL.`);
     } else if (/AMS1117/.test(txt)) {
       designNotes.push(`[${comp.designator} AMS1117] Dropout ~1.2V (VIN >= VOUT + 1.2V); Place 10uF-22uF close to VOUT.`);
+    } else if (/ME6211|SGM2212|RT9013/.test(txt)) {
+      designNotes.push(`[${comp.designator} Low-Dropout LDO] Dropout <0.25V; Place 1uF-10uF ceramic caps close to VIN & VOUT (Espressif ref).`);
+    } else if (/TLV62569|SY8089|MP1584|TPS5430/.test(txt)) {
+      designNotes.push(`[${comp.designator} DC-DC Buck] V_OUT = 0.6V * (1 + R_FB_H / R_FB_L); Keep SW loop tight & annotate I_MAX (Antmicro/Espressif ref).`);
     } else if (/TLC555|NE555/.test(txt)) {
       designNotes.push(`[${comp.designator} 555 Timer] CMOS 50% Duty Cycle: T ≈ 1.4 * R * C; Place 100nF on CONT & VDD.`);
     } else if (/TYPE-C|USB[-_]?C/.test(txt)) {
-      designNotes.push(`[${comp.designator} USB Type-C] Sink Mode: Independent 5.1kΩ (±1%) Rd on CC1 & CC2; 0.1uF/ESD close to connector.`);
-    } else if (/STM32|ESP32/.test(txt)) {
-      designNotes.push(`[${comp.designator} MCU] Place 100nF decoupling caps close to every VDD/VSS pair; keep crystal traces short.`);
+      designNotes.push(`[${comp.designator} USB Type-C] Sink Mode: Independent 5.1kΩ (±1%) Rd on CC1 & CC2; Place ESD/TVS close to receptacle.`);
+    } else if (/ESP32/.test(txt)) {
+      designNotes.push(`[${comp.designator} ESP32] CHIP_PU/EN RC delay: 10kΩ pull-up + 1uF to GND; 3V3 >= 500mA; add DTR/RTS Auto-Program truth table (Espressif ref).`);
+    } else if (/NRF5[234]/.test(txt)) {
+      designNotes.push(`[${comp.designator} Nordic BLE] 50Ω RF trace + π-matching network; 32MHz/32.768kHz load caps; 0Ω VDD jumper for uA power profiling (Nordic ref).`);
+    } else if (/STM32/.test(txt)) {
+      designNotes.push(`[${comp.designator} STM32] 100nF per VDD/VSS pair + 4.7uF bulk; NRST 100nF; BOOT0 10kΩ pulldown (ST ref).`);
+    } else if (/AO3401|1N5819|TPS2051/.test(txt)) {
+      designNotes.push(`[${comp.designator} Power Protection] Backfeed / Ideal Diode / Current Limit protection on VBUS path (Espressif/RPi ref).`);
     }
   }
 

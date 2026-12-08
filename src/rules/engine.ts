@@ -49,6 +49,20 @@ const IC_VOLTAGE_SPECS: IcVoltageSpec[] = [
     minV: 3.0,
     maxV: 3.6,
     replacementHint: '请使用 3.3V ≥500mA 稳压电源供电'
+  },
+  {
+    pattern: /\bNRF5[234]\d*/i,
+    label: 'Nordic nRF52/nRF53/nRF54 BLE SoC',
+    minV: 1.7,
+    maxV: 3.6,
+    replacementHint: '请使用 1.8V~3.3V 稳压供电（严禁直连 5V 电源轨）'
+  },
+  {
+    pattern: /\bTLV62569/i,
+    label: 'TLV62569 2A 同步降压 DC-DC',
+    minV: 2.5,
+    maxV: 5.5,
+    replacementHint: '输入电压范围为 2.5V~5.5V，输出电压公式 Vout = 0.6V * (1 + R1/R2)'
   }
 ];
 
@@ -520,6 +534,194 @@ function checkMcuDecoupling(graph: SemanticGraph, findings: ReviewFinding[]) {
   }
 }
 
+function checkEsp32EnRcDelay(graph: SemanticGraph, findings: ReviewFinding[]) {
+  for (const comp of Object.values(graph.components)) {
+    if (comp.category !== 'ic') continue;
+    if (!/\bESP32/i.test(`${comp.partName} ${comp.value}`)) continue;
+
+    const enPins = findPinsByNamePattern(graph, comp.designator, /^(EN|CHIP_PU)$/i);
+    if (enPins.length === 0) continue;
+
+    for (const enPin of enPins) {
+      const net = graph.nets[enPin.netName];
+      if (!net) continue;
+      let hasPullup = false;
+      let hasDelayCap = false;
+
+      for (const peer of net.pins) {
+        if (peer.designator === comp.designator) continue;
+        const peerComp = graph.components[peer.designator];
+        if (!peerComp) continue;
+        const otherNets = Object.values(graph.componentNets[peerComp.designator] || {}).filter((n) => n !== enPin.netName);
+        if (peerComp.category === 'resistor' && otherNets.some((n) => Boolean(getRailByName(graph, n)))) {
+          hasPullup = true;
+        }
+        if (peerComp.category === 'capacitor' && otherNets.some((n) => isGroundNet(graph, n))) {
+          hasDelayCap = true;
+        }
+      }
+
+      if (!hasPullup || !hasDelayCap) {
+        const missingParts = [
+          !hasPullup ? '10kΩ 上拉电阻至 3V3' : '',
+          !hasDelayCap ? '0.1µF~1µF 延迟复位电容至 GND' : ''
+        ].filter(Boolean);
+        findings.push({
+          id: `F-${findings.length + 1}`,
+          ruleId: 'MCU-ESP-EN-RC-MISSING',
+          domain: 'mcu_minimal_system',
+          severity: 'error',
+          title: `ESP32 (${comp.designator}) 的 ${enPin.pinName} 引脚缺少 RC 上电延迟复位电路`,
+          designators: [comp.designator],
+          nets: [enPin.netName],
+          evidence: `参考乐鑫官方 ESP32-S3-DevKitC-1 与 ESP32-P4-Function-EV-Board 原理图规范，${comp.designator}.${enPin.pinName}（网络 ${enPin.netName}）必须配备 10kΩ 上拉电阻 + 0.1µF~1µF 对地电容形成上电复位延迟，当前缺少：${missingParts.join(' 与 ')}，易导致冷启动失败或掉电死机。`,
+          recommendation: `在网络 ${enPin.netName} 上补全 ${missingParts.join(' 与 ')}（推荐 R=10kΩ 1%, C=1µF/16V）。`,
+          autoFixable: false
+        });
+      }
+    }
+  }
+}
+
+function checkMultiPowerInputBackfeed(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const railToInputs = new Map<string, string[]>();
+  for (const comp of Object.values(graph.components)) {
+    const txt = `${comp.partName} ${comp.value} ${comp.footprint}`.toUpperCase();
+    const isPowerInputConn =
+      comp.category === 'usbc' ||
+      (comp.category === 'connector' && /(MICRO[-_]?USB|USB[-_]?B|USB[-_]?02|DC[-_]?JACK|BARREL|PWR[-_]?IN)/i.test(txt));
+    if (!isPowerInputConn) continue;
+
+    const pwrNets = new Set<string>();
+    for (const netName of Object.values(graph.componentNets[comp.designator] || {})) {
+      const rail = getRailByName(graph, netName);
+      if (rail && rail.nominalVoltageV !== null && rail.nominalVoltageV >= 4.5) {
+        pwrNets.add(netName);
+      }
+    }
+    for (const netName of pwrNets) {
+      const list = railToInputs.get(netName) || [];
+      if (!list.includes(comp.designator)) list.push(comp.designator);
+      railToInputs.set(netName, list);
+    }
+  }
+
+  for (const [railName, connectors] of railToInputs.entries()) {
+    if (connectors.length >= 2) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'PWR-MULTI-INPUT-BACKFEED',
+        domain: 'usbc_power_interface',
+        severity: 'critical',
+        title: `多路电源输入口（${connectors.join(' 与 ')}）直接并联至 ${railName}，存在严重防倒灌烧口风险`,
+        designators: connectors,
+        nets: [railName],
+        evidence: `外部供电接口 ${connectors.join('、')} 的电源引脚直接短接在同一电源轨 ${railName} 上，中间缺少防倒灌隔离器件。参考乐鑫 ESP32-S3-DevKitC-1（1N5819 肖特基）、ESP32-P4（AO3401A 理想二极管）与树莓派 CM4IO 规范，同时接入两路电源或外部电源时电流将倒灌进电脑 USB 口引发烧毁。`,
+        recommendation: `为 ${connectors.join(' 与 ')} 的供电入口分别串联低正向压降肖特基二极管（如 1N5819 / SS34）或 PMOS 理想二极管（如 AO3401A + LMBT3906）后再汇入 ${railName}。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
+function checkUsbDataEsdProtection(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const esdPattern = /(ESD|TVS|LESD|USBLC|SR05|SMF05|PESD|TPD2E|TPD4E|NUP2105|BSDFN)/i;
+  for (const comp of Object.values(graph.components)) {
+    const txt = `${comp.partName} ${comp.value} ${comp.footprint}`.toUpperCase();
+    const isUsb = comp.category === 'usbc' || (comp.category === 'connector' && /USB/i.test(txt));
+    if (!isUsb) continue;
+
+    const dataPins = findPinsByNamePattern(graph, comp.designator, /^(DP|DN|DM|D\+|D-|DP1|DN1|DP2|DN2)$/i);
+    if (dataPins.length === 0) continue;
+
+    const activeDataNets = new Set<string>();
+    let hasEsd = false;
+
+    for (const dp of dataPins) {
+      const net = graph.nets[dp.netName];
+      if (!net || net.pins.length < 2) continue;
+      // Only check if the USB data line actually connects to an IC / bridge / MCU
+      const connectsToActive = net.pins.some((p) => {
+        if (p.designator === comp.designator) return false;
+        const c = graph.components[p.designator];
+        return c && (c.category === 'ic' || c.category === 'resistor');
+      });
+      if (!connectsToActive) continue;
+      activeDataNets.add(dp.netName);
+
+      for (const peer of net.pins) {
+        const peerComp = graph.components[peer.designator];
+        if (!peerComp) continue;
+        if (esdPattern.test(`${peerComp.partName} ${peerComp.value} ${peerComp.footprint}`)) {
+          hasEsd = true;
+        }
+      }
+    }
+
+    if (activeDataNets.size > 0 && !hasEsd) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'USB-ESD-MISSING',
+        domain: 'usbc_power_interface',
+        severity: 'warning',
+        title: `USB 接口 ${comp.designator} 通信差分线（${Array.from(activeDataNets).join(', ')}）缺少 TVS/ESD 静电防护`,
+        designators: [comp.designator],
+        nets: Array.from(activeDataNets),
+        evidence: `接口 ${comp.designator} 的高速数据线 ${Array.from(activeDataNets).join('/')} 已接至后端器件，但未检测到任何低结电容 TVS/ESD 防护器件。参考乐鑫、NVIDIA 与 ST 官方参考设计，外露 USB 接口必须紧贴母座放置低容值 ESD 器件（如 LESD5D5.0CT1G / USBLC6-2SC6）防止热插拔静电击穿 PHY。`,
+        recommendation: `紧贴 ${comp.designator} 的 D+/D- 与 VBUS 引脚补加低结电容 TVS/ESD 阵列（如 USBLC6-2SC6 或 LESD5D5.0CT1G）。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
+function checkCrystalLoadCaps(graph: SemanticGraph, findings: ReviewFinding[]) {
+  for (const comp of Object.values(graph.components)) {
+    const txt = `${comp.partName} ${comp.value} ${comp.footprint}`.toUpperCase();
+    const isXtal =
+      (/^(Y|X)\d+/i.test(comp.designator) && /(MHZ|KHZ|XTAL|CRYSTAL|32\.768)/i.test(txt)) ||
+      /\b(XTAL|CRYSTAL)\b/i.test(txt);
+    if (!isXtal) continue;
+
+    const compNets = Object.values(graph.componentNets[comp.designator] || {});
+    // Skip active crystal oscillators that have a power rail pin
+    if (compNets.some((n) => Boolean(getRailByName(graph, n)))) continue;
+
+    const sigNets = Array.from(new Set(compNets.filter((n) => !isGroundNet(graph, n))));
+    if (sigNets.length === 0) continue;
+
+    let loadCapCount = 0;
+    for (const netName of sigNets) {
+      const net = graph.nets[netName];
+      if (!net) continue;
+      for (const peer of net.pins) {
+        const peerComp = graph.components[peer.designator];
+        if (!peerComp || peerComp.category !== 'capacitor') continue;
+        const otherNets = Object.values(graph.componentNets[peerComp.designator] || {}).filter((n) => n !== netName);
+        if (otherNets.some((n) => isGroundNet(graph, n))) {
+          loadCapCount++;
+          break;
+        }
+      }
+    }
+
+    if (loadCapCount < Math.min(2, sigNets.length)) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'XTAL-LOAD-CAP-MISSING',
+        domain: 'mcu_minimal_system',
+        severity: 'warning',
+        title: `无源晶振 ${comp.designator} (${comp.value || comp.partName}) 缺少匹配负载电容`,
+        designators: [comp.designator],
+        nets: sigNets,
+        evidence: `参考 Nordic nRF52840-DK、乐鑫 ESP32-P4 与 ST STM32H747I 官方设计，无源晶振 ${comp.designator} 的振荡引脚（${sigNets.join(', ')}）两侧均需配接对地负载电容（典型 12pF~22pF NP0/C0G），当前仅检测到 ${loadCapCount} 侧电容，易导致停振或频偏超标（BLE/USB 通信失败）。`,
+        recommendation: `根据晶振标称负载电容 CL 按公式 C1 = C2 ≈ 2 × (CL - Cstray) 在 ${sigNets.join(' 与 ')} 对 GND 各补接一颗 NP0/C0G 电容（常用 12pF~22pF）。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
 function checkMissingMetadata(graph: SemanticGraph, findings: ReviewFinding[]) {
   if (graph.missingParamComponents.length === 0) return;
   findings.push({
@@ -540,6 +742,8 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   const findings: ReviewFinding[] = [];
 
   checkUsbcCcPulldown(graph, findings);
+  checkMultiPowerInputBackfeed(graph, findings);
+  checkUsbDataEsdProtection(graph, findings);
   checkIcSupplyCompatibility(graph, findings);
   checkCapacitorVoltageMargin(graph, findings);
   checkPartCategoryMismatch(graph, findings);
@@ -548,6 +752,8 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkUartCrossover(graph, findings);
   checkCrossVoltageDomainSignals(graph, findings);
   checkMcuDecoupling(graph, findings);
+  checkEsp32EnRcDelay(graph, findings);
+  checkCrystalLoadCaps(graph, findings);
   checkMissingMetadata(graph, findings);
 
   // Enterprise readability & NVIDIA-style schematic standards audit (score + design notes + optional style tips)
@@ -562,7 +768,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '0.5.0',
+    version: '0.6.0',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {
