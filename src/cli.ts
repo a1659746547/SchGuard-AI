@@ -6,6 +6,11 @@ import {
   renderBenchmarkMarkdown,
   runMultiModelBenchmark
 } from './benchmark/runner.js';
+import {
+  generateBspPinMap,
+  renderPinMapHeader,
+  renderPinMapMarkdown
+} from './bsp/pinmap-generator.js';
 import { EdaBridge } from './eda/bridge.js';
 import { parseEprj3Offline } from './eda/eprj3.js';
 import { parseProtel2Netlist } from './eda/netlist.js';
@@ -50,7 +55,7 @@ function parseArgs(argv: string[]) {
 }
 
 function printHelp() {
-  console.log(`SchGuard-AI v0.9.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
+  console.log(`SchGuard-AI v1.0.0 — 嘉立创 EDA 跨手册深度语义审图、自动修复与嵌入式 BSP 协同闭环 Agent
 
 Usage:
   schguard doctor                                检查本机嘉立创 EDA CLI 与桥接状态
@@ -58,6 +63,9 @@ Usage:
   schguard providers                             列出支持的 10 家全球模型厂商及环境变量配置状态
   schguard guide   [--pillar architecture|layout|naming|circuits|annotations|workflow] [--format markdown|json]
                                                  输出跨 8 大厂原理图工程设计方法论指南
+  schguard pinmap  --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
+                   [--format markdown|header|json] [--out <file>]
+                                                 一键提取主控引脚映射、连接外设、控制方式与 board_pins.h 头文件
   schguard inspect --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
   schguard audit   --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
                    [--style-audit] [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
@@ -257,6 +265,27 @@ async function main() {
       console.log(JSON.stringify({ vendors: VENDOR_REFERENCE_STANDARDS, methodology: items }, null, 2));
     } else {
       console.log(renderDesignGuideMarkdown(pillar));
+    }
+    return;
+  }
+
+  if (command === 'pinmap') {
+    const { graph } = await loadGraphFromFlags(flags);
+    const bsp = generateBspPinMap(graph);
+    const fmt = (flags.format || 'markdown').toLowerCase();
+    const output =
+      fmt === 'json'
+        ? JSON.stringify(bsp, null, 2)
+        : fmt === 'header' || fmt === 'h' || fmt === 'c'
+          ? renderPinMapHeader(bsp)
+          : renderPinMapMarkdown(bsp);
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, output, 'utf8');
+      console.log(`嵌入式 BSP 引脚手册/头文件已生成: ${outPath}`);
+    } else {
+      console.log(output);
     }
     return;
   }

@@ -41,6 +41,11 @@ description: >-
    schguard guide --pillar layout
    schguard guide --pillar circuits
    ```
+7. **一键生成嵌入式软件开发 BSP 引脚连接手册与 `board_pins.h` 头文件（直接从原理图网表提取主控引脚、连接外设、有效电平、控制方式与驱动初始化建议）**
+   ```bash
+   schguard pinmap --session <session-id> --format markdown --out docs/bsp/pinmap.md
+   schguard pinmap --session <session-id> --format header --out docs/bsp/board_pins.h
+   ```
 
 ---
 

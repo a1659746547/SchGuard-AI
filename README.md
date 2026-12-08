@@ -96,7 +96,11 @@ node dist/src/cli.js fix --session <session-id> --apply --nvidia-style --export-
 node dist/src/cli.js fix --session <session-id> --apply --simulate-conflict
 node dist/src/cli.js style --session <session-id> --title "MY BOARD ENTERPRISE STANDARD"
 
-# 7. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 坑 → 验证回滚 → 自动修图归零 → 大厂虚线分区+注记渲染）
+# 7. 一键生成嵌入式软件开发 BSP 引脚连接与控制方式手册 / C 头文件（软硬协同零手抄错误）
+node dist/src/cli.js pinmap --session <session-id> --format markdown --out docs/bsp/pinmap.md
+node dist/src/cli.js pinmap --session <session-id> --format header --out docs/bsp/board_pins.h
+
+# 8. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 坑 → 验证回滚 → 自动修图归零 → 大厂虚线分区+注记渲染）
 node scripts/e2e-live-demo.mjs
 ```
 
@@ -130,7 +134,9 @@ node scripts/e2e-live-demo.mjs
 
 ### V3 便携升级版：新增 TP4056 锂电充放电 + AO3401A 边充边用路径 + ME6211 低压差 LDO + ST7789 SPI 彩屏
 
-同一工程内迭代版本图页 `V3_LiPo_TFT`（脚本见 [`scripts/build-esp32s3-ai-voice-v3.mjs`](./scripts/build-esp32s3-ai-voice-v3.mjs)），支持 3.7V 锂电池无缝充放电供电与 2.0 寸 SPI 彩屏显示 AI 表情/实时字幕，原生严格 DRC **0 Error**：
+同一工程内迭代版本图页 `V3_LiPo_TFT`（脚本见 [`scripts/build-esp32s3-ai-voice-v3.mjs`](./scripts/build-esp32s3-ai-voice-v3.mjs)），支持 3.7V 锂电池无缝充放电供电与 2.0 寸 SPI 彩屏显示 AI 表情/实时字幕，原生严格 DRC **0 Error**；并已通过 `schguard pinmap` 一键导出软硬协同开发产物：
+- 📘 嵌入式 BSP 引脚连接与控制手册：[`docs/bsp/esp32s3_ai_voice_v3_pinmap.md`](./docs/bsp/esp32s3_ai_voice_v3_pinmap.md)
+- 💻 可直接 `#include` 的 C/C++ 引脚宏头文件：[`docs/bsp/board_pins.h`](./docs/bsp/board_pins.h)
 
 ![ESP32-S3 AI 语音对话 V3 锂电彩屏版原理图](./docs/assets/esp32s3-ai-voice-v3-lipo-tft.png)
 
@@ -143,7 +149,7 @@ node scripts/e2e-live-demo.mjs
 - [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）与离线 `.eprj3`/`.esch2` 解析器、多级有向电源树与子电路切片、6 大电气规则域
 - [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化报告、一键多模型评测 Runner
 - [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、宽符号修剪与 `NetLabel` 级联保护、操作前快照与冲突 100% 原子回滚、原生严格 DRC 门禁复验
-- [x] **M4~M7 跨 8 大厂全册实读规则库与真机建图闭环**：100% 逐页实读 NVIDIA/Antmicro、乐鑫、ST (16p)、Nordic (12p)、树莓派、TI (32p)、Google Coral (19p)、Radxa (32p) 全部 8 家大厂原版原理图，新增电平转换 `VCCA≤VCCB`、STM32 `VCAP`、LDO 高压差热耗、MicroSD 上拉、多路防倒灌、ESP32 EN RC、USB ESD、晶振负载电容等 8 条大厂硬核规则；扩展至 18 张芯片规格卡、`SKILL.md` 16 条铁律 + 零僵尸窗口规范 + 上正下负 Power/Ground 标准符号规范；新增 ESP32-S3 AI 语音对话板真机建图样板与 **29/29 自动化测试全绿**
+- [x] **M4~M8 跨 8 大厂规则库、真机建图与嵌入式 BSP 软硬协同闭环（`v1.0.0`）**：100% 逐页实读 NVIDIA/Antmicro、乐鑫、ST (16p)、Nordic (12p)、树莓派、TI (32p)、Google Coral (19p)、Radxa (32p) 全部 8 家大厂原版原理图，内置 18 张芯片规格卡、`SKILL.md` 16 条铁律与中文原理图注释规范；新增 `schguard pinmap` 嵌入式软件引脚连接/有效电平/控制方式/驱动配置手册与 `board_pins.h` 自动生成器，并完成 ESP32-S3 AI 语音对话 V3 锂电彩屏板实机建图与 **34/34 自动化测试全绿**
 - [ ] **终审冲刺**：填入真实 API Key 运行多厂商 `benchmark` 落盘实测榜单 + 录制全流程演示视频
 
 ---
