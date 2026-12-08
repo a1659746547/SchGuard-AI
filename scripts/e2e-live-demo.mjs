@@ -8,6 +8,7 @@ import { buildPatchPlan } from '../dist/src/fix/patch-planner.js';
 import { executeTransactionalFix } from '../dist/src/fix/transaction.js';
 import { buildSemanticGraph } from '../dist/src/graph/semantic-graph.js';
 import { runDeterministicAudit } from '../dist/src/rules/engine.js';
+import { applyNvidiaStyleAnnotations } from '../dist/src/style/nvidia-annotator.js';
 
 function runEdaRaw(executable, args) {
   const res = spawnSync(executable, args, { encoding: 'utf8', windowsHide: true, timeout: 45000 });
@@ -210,7 +211,35 @@ async function main() {
     if (commitRes.status !== 'committed' || (commitRes.after?.critical ?? 99) !== 0) {
       throw new Error('Live E2E commit verification did not reach 0 critical findings!');
     }
-    console.log('[E2E] ✅ LIVE CLOSED-LOOP VERIFIED: Buggy Board -> Auto-Fixed -> 0 Critical Bugs & 0 DRC Errors!');
+
+    // 6. Phase C: Apply NVIDIA-style enterprise schematic layout annotations (dashed boxes + header + Power Tree notes)
+    console.log('[E2E] Phase C: Applying NVIDIA-style enterprise dashed boxes, header & engineering notes...');
+    const postFixSnap = await bridge.captureSessionSnapshot(sessionId);
+    const postFixGraph = buildSemanticGraph(parseProtel2Netlist(postFixSnap.protel2Netlist), postFixSnap.projectName);
+    const styleRes = await applyNvidiaStyleAnnotations(
+      bridge,
+      sessionId,
+      postFixGraph,
+      'TYPE-C POWER & CMOS 555 CIRCUIT (SCHGUARD-AI ENTERPRISE STANDARD)'
+    );
+    console.log('[E2E] NVIDIA Style Result:', JSON.stringify(styleRes));
+    if (styleRes.drcErrors > 0) {
+      throw new Error(`NVIDIA style annotations introduced DRC errors: ${styleRes.drcErrors}`);
+    }
+
+    // Export styled final PNG right after NVIDIA enterprise annotations
+    const styledCapture = await driver.captureState([], true);
+    if (styledCapture.pngBase64) {
+      const styledPng = path.resolve('reports/e2e/latest-nvidia-styled-after.png');
+      fs.mkdirSync(path.dirname(styledPng), { recursive: true });
+      fs.writeFileSync(styledPng, Buffer.from(styledCapture.pngBase64, 'base64'));
+      console.log(`[E2E] Saved NVIDIA-styled final PNG: ${styledPng}`);
+    }
+    if (commitRes.beforePngPath) {
+      fs.copyFileSync(commitRes.beforePngPath, path.resolve('reports/e2e/latest-before.png'));
+    }
+
+    console.log('[E2E] ✅ LIVE CLOSED-LOOP + ENTERPRISE STYLE VERIFIED: 5->0 Critical, 0 DRC Errors, NVIDIA-Style Layout!');
   } finally {
     const closed = runEdaRaw(client.executable, ['session', 'close', '--session', sessionId, '--destroy']);
     console.log('[E2E] Closed isolated session:', closed.ok);

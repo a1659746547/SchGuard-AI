@@ -13,7 +13,7 @@ export function renderMarkdownReport(report: AuditReport): string {
   lines.push('');
   lines.push(`- **审查来源**：\`${report.source}\``);
   lines.push(`- **生成时间**：\`${report.timestamp}\``);
-  lines.push(`- **工程规模**：${report.summary.componentCount} 颗器件 / ${report.summary.netCount} 条网络 / ${report.summary.powerRailCount} 条电源轨 / ${report.summary.sliceCount} 个子电路切片`);
+  lines.push(`- **工程规模**：${report.summary.componentCount} 颗器件 / ${report.summary.netCount} 条网络 / ${report.summary.powerRailCount} 条电源轨 / ${report.summary.sliceCount} 个子电路切片${report.summary.readabilityScore !== undefined ? ` / **大厂可读性评分：${report.summary.readabilityScore}/100**` : ''}`);
   lines.push(`- **缺陷汇总**：共 **${report.summary.findingsTotal}** 项（🔴 Critical: ${report.summary.critical} · 🟠 Error: ${report.summary.error} · 🟡 Warning: ${report.summary.warning} · 🔵 Info: ${report.summary.info}），其中 **${report.summary.autoFixableCount}** 项支持自动补丁修复`);
   if (report.llm) {
     lines.push(

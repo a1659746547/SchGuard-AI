@@ -87,6 +87,7 @@ export interface ReviewFinding {
     | 'bus_protocol'
     | 'part_selection_polarity'
     | 'mcu_minimal_system'
+    | 'schematic_readability'
     | 'data_quality';
   severity: Severity;
   title: string;
@@ -125,6 +126,7 @@ export interface AuditReport {
     netCount: number;
     powerRailCount: number;
     sliceCount: number;
+    readabilityScore?: number;
     findingsTotal: number;
     critical: number;
     error: number;
@@ -132,6 +134,7 @@ export interface AuditReport {
     info: number;
     autoFixableCount: number;
   };
+  designNotes?: string[];
   powerRails: PowerRail[];
   slices: SubcircuitSlice[];
   findings: ReviewFinding[];

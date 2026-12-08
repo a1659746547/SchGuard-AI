@@ -180,23 +180,42 @@ export function buildSemanticGraph(netlist: ParsedNetlist, projectName?: string)
     misc: new Set()
   };
 
+  // Pre-compute non-power nets attached to LED/BJT/MOSFET drivers so series current-limiting/gate resistors
+  // are grouped with their driver module instead of the upstream power rail module.
+  const driverSignalNets = new Set<string>();
+  const powerAndGndNames = new Set([...railMap.keys(), ...groundNets]);
+  for (const comp of Object.values(components)) {
+    if (comp.category === 'led' || comp.category === 'bjt' || comp.category === 'mosfet') {
+      for (const n of Object.values(componentNets[comp.designator] || {})) {
+        if (!powerAndGndNames.has(n)) driverSignalNets.add(n);
+      }
+    }
+  }
+
   for (const comp of Object.values(components)) {
     const text = `${comp.partName} ${comp.value} ${comp.footprint}`.toUpperCase();
-    const attachedNets = Object.values(componentNets[comp.designator] || {}).join(' ').toUpperCase();
+    const attachedNetList = Object.values(componentNets[comp.designator] || {});
+    const attachedNets = attachedNetList.join(' ').toUpperCase();
+    const sharesDriverSignal = attachedNetList.some((n) => driverSignalNets.has(n));
 
-    if (comp.category === 'usbc' || /CC1|CC2|VBUS/.test(attachedNets)) {
-      buckets.power_usbc.add(comp.designator);
-    } else if (/TP4056|TP4057|BQ24|PH2\.0|BAT/.test(text) || /VBAT|PROG|CHRG|STDBY/.test(attachedNets)) {
-      buckets.charger_battery.add(comp.designator);
+    if (
+      comp.category === 'led' ||
+      comp.category === 'bjt' ||
+      comp.category === 'mosfet' ||
+      (comp.category === 'resistor' && sharesDriverSignal)
+    ) {
+      buckets.driver_indicator.add(comp.designator);
     } else if (
       /STM32|ESP32|RP2040|GD32|AIR32|ATMEGA|555/.test(text) ||
-      (comp.category === 'ic' && !/LDO|AMS1117|ME6211|TP4056/.test(text))
+      (comp.category === 'ic' && !/LDO|AMS1117|ME6211|TP4056|TP4057|BQ24/.test(text))
     ) {
       buckets.mcu_logic.add(comp.designator);
+    } else if (/TP4056|TP4057|BQ24|PH2\.0|BAT/.test(text) || /VBAT|PROG|CHRG|STDBY/.test(attachedNets)) {
+      buckets.charger_battery.add(comp.designator);
+    } else if (comp.category === 'usbc' || /CC1|CC2|VBUS/.test(attachedNets)) {
+      buckets.power_usbc.add(comp.designator);
     } else if (/SDA|SCL|UART|TXD|RXD|MOSI|MISO|CAN/.test(attachedNets)) {
       buckets.bus_interface.add(comp.designator);
-    } else if (comp.category === 'led' || comp.category === 'bjt' || comp.category === 'mosfet') {
-      buckets.driver_indicator.add(comp.designator);
     } else {
       buckets.misc.add(comp.designator);
     }

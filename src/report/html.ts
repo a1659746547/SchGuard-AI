@@ -1,4 +1,5 @@
 import type { AuditReport } from '../types.js';
+import { renderBlockDiagramSvg, renderPowerTopologySvg } from './diagrams.js';
 
 function esc(str: string): string {
   return str
@@ -134,23 +135,36 @@ export function renderHtmlReport(report: AuditReport): string {
 
     <div class="stats">
       <div class="stat"><div class="label">器件 / 网络</div><div class="val">${report.summary.componentCount} / ${report.summary.netCount}</div></div>
-      <div class="stat"><div class="label">电源轨 / 切片</div><div class="val">${report.summary.powerRailCount} / ${report.summary.sliceCount}</div></div>
+      <div class="stat"><div class="label">大厂规范可读性评分</div><div class="val" style="color:#38bdf8;">${report.summary.readabilityScore ?? 100} / 100</div></div>
       <div class="stat crit"><div class="label">严重缺陷 (Critical+Error)</div><div class="val">${report.summary.critical + report.summary.error}</div></div>
       <div class="stat fix"><div class="label">支持自动补丁修复</div><div class="val">${report.summary.autoFixableCount}</div></div>
     </div>
 
     ${llmBanner}
 
-    <h2>一、电源树与电压域推导</h2>
-    <table>
+    <h2>一、系统功能框图（NVIDIA Block Diagram 风格）</h2>
+    ${renderBlockDiagramSvg(report.slices)}
+
+    <h2>二、电源拓扑树（NVIDIA Power Topology 风格）</h2>
+    ${renderPowerTopologySvg(report.powerRails)}
+    <table style="margin-top:12px;">
       <thead><tr><th>电源网络</th><th>类型</th><th>标称 / 工作电压</th><th>上游电源</th><th>连接器件数</th></tr></thead>
       <tbody>${railsHtml || '<tr><td colspan="5">未识别到显式命名电源轨</td></tr>'}</tbody>
     </table>
 
-    <h2>二、功能子电路切片</h2>
+    ${
+      report.designNotes && report.designNotes.length > 0
+        ? `<h2>三、自动生成大厂工程设计注释（Design Notes &amp; Formulas）</h2>
+           <div class="slice-card" style="border-style:dashed;border-color:#475569;">
+             ${report.designNotes.map((n) => `<div style="font-family:monospace;font-size:12px;margin:4px 0;color:#e2e8f0;">• ${esc(n)}</div>`).join('')}
+           </div>`
+        : ''
+    }
+
+    <h2>四、功能子电路切片</h2>
     <div class="slices">${slicesHtml}</div>
 
-    <h2>三、深度审查发现明细（共 ${report.summary.findingsTotal} 项）</h2>
+    <h2>五、深度审查发现明细（共 ${report.summary.findingsTotal} 项）</h2>
     ${findingsHtml}
   </div>
 </body>

@@ -1,4 +1,5 @@
 import type { AuditReport, ParsedComponent, ReviewFinding, SemanticGraph } from '../types.js';
+import { runEnterpriseStyleAudit } from './style-audit.js';
 
 interface IcVoltageSpec {
   pattern: RegExp;
@@ -549,6 +550,9 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkMcuDecoupling(graph, findings);
   checkMissingMetadata(graph, findings);
 
+  // Enterprise readability & NVIDIA-style schematic standards audit (score + design notes + optional style tips)
+  const styleAudit = runEnterpriseStyleAudit(graph);
+
   const counts = {
     critical: findings.filter((f) => f.severity === 'critical').length,
     error: findings.filter((f) => f.severity === 'error').length,
@@ -558,7 +562,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '0.1.0',
+    version: '0.5.0',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {
@@ -566,12 +570,31 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
       netCount: Object.keys(graph.nets).length,
       powerRailCount: graph.powerRails.length,
       sliceCount: graph.slices.length,
+      readabilityScore: styleAudit.readabilityScore,
       findingsTotal: findings.length,
       ...counts,
       autoFixableCount: findings.filter((f) => f.autoFixable).length
     },
+    designNotes: styleAudit.designNotes,
     powerRails: graph.powerRails,
     slices: graph.slices,
     findings
+  };
+}
+
+export function runFullAuditWithStyle(graph: SemanticGraph, sourceLabel: string): AuditReport {
+  const base = runDeterministicAudit(graph, sourceLabel);
+  const styleAudit = runEnterpriseStyleAudit(graph);
+  const allFindings = [...base.findings, ...styleAudit.styleFindings];
+  return {
+    ...base,
+    summary: {
+      ...base.summary,
+      readabilityScore: styleAudit.readabilityScore,
+      findingsTotal: allFindings.length,
+      info: allFindings.filter((f) => f.severity === 'info').length
+    },
+    designNotes: styleAudit.designNotes,
+    findings: allFindings
   };
 }

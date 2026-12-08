@@ -14,7 +14,8 @@
 1. **供电与电压域不兼容**：如单节 3.7V 锂电池直驱最低 4.5V 起振的 `NE555`，或 5V / 3.3V / 1.8V 跨电压域数字信号直连无电平转换；
 2. **USB-C / 电源接口与裕量不足**：如 Type-C 受电口漏接 `5.1kΩ` `CC1/CC2` 下拉电阻（导致 C-to-C 线无 5V 输出）、滤波电容额定耐压或 DC-Bias 降额裕量不足；
 3. **总线协议与最小系统硬伤**：I2C 忘加上拉电阻、UART `TX-TX / RX-RX` 未交叉、MCU 电源去耦或复位滤波缺失；
-4. **选型张冠李戴与极性反接**：模糊检索导致器件品类/封装与符号不符（如误将保险丝当贴片电容、二极管当三极管），或 LED / 二极管 / 防反接 MOS 方向错误。
+4. **选型张冠李戴与极性反接**：模糊检索导致器件品类/封装与符号不符（如误将保险丝当贴片电容、二极管当三极管），或 LED / 二极管 / 防反接 MOS 方向错误；
+5. **AI/人工画图杂乱、难以阅读与交接**：缺乏顶层系统框图、电源树层级混乱、功能区无虚线分组、网络命名不规范（裸 `VCC`/`VDD`、低有效信号缺 `_N`/`*` 后缀）且无关键计算公式备注。`SchGuard-AI` 深度参考 **NVIDIA Jetson Orin NX 官方载板（`P3768-A04`）大厂原理图工程规范**，新增第 7 审查域（可读性与工程规范审计）、SVG 系统框图与电源拓扑图自动生成，以及画布实景虚线分区框 + 工程设计注记一键标注。
 
 ---
 
@@ -23,17 +24,17 @@
 ```text
 嘉立创 EDA 工程 (.eprj3 / 实时会话)
    │
-   ▼ [Layer 1 · 已实现 M1]
-语义图与电源树提取引擎 (CLI Protel2 Netlist + Pin Geometry + Device Metadata)
-   │  └─ 自动推导电源轨/电压域 + 功能子电路切片（防撑爆大模型上下文）
-   ▼ [Layer 2 · M1 确定性引擎已上线 / M2 扩展 LLM 跨手册推理]
-双引擎深度审查 (6 大电气规则引擎 + Datasheet Spec Card + 多模型 LLM 推理)
+   ▼ [Layer 1 · 已完成]
+语义图与电源树提取引擎 (CLI Protel2 Netlist + 离线 .eprj3 + Pin Geometry)
+   │  └─ 自动推导多级有向电源树 + 功能子电路切片（防撑爆大模型上下文）
+   ▼ [Layer 2 · 已完成]
+双引擎深度审查 (6 大电气规则 + 第 7 域大厂可读性规范 + Datasheet Spec Card + 10 家 LLM)
+   │  └─ 自动输出大厂风 SVG 系统架构框图、多级电源拓扑图与公式级 Design Notes
+   ▼ [Layer 3 · 已完成]
+事务化自动修复补丁引擎 (Patch Plan + 操作前快照 + Source API 安全重建写回)
    │
-   ▼ [Layer 3 · M3 开发中]
-事务化自动修复补丁引擎 (Patch Plan + 操作前快照 + Source API 安全写回)
-   │
-   ▼ [Layer 4 · M3 开发中]
-闭环复验与自动回滚 (严格 DRC=0 + 网表一致性核验 + 二次语义复审 + PNG 对比)
+   ▼ [Layer 4 · 已完成]
+闭环复验、自动回滚与大厂画布规范标注 (严格 DRC=0 + 原子回滚 + 虚线功能分区框 + 工程注记框)
 ```
 
 ---
@@ -66,22 +67,23 @@ node dist/src/cli.js inspect --session <session-id>
 node dist/src/cli.js inspect --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3
 node dist/src/cli.js inspect --netlist examples/case1_usbc_555/board.net
 
-# 4. 运行深度电气审图并输出 Markdown / HTML / JSON 报告（支持接入 10 家全球模型厂商）
+# 4. 运行深度电气审图与大厂可读性规范审计，输出含 SVG 系统框图与电源拓扑图的自包含 HTML 报告
 node dist/src/cli.js audit --netlist examples/case1_usbc_555/board.net --format markdown
-node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --provider mock --format html --out reports/case2.html
+node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --style-audit --provider mock --format html --out reports/case2_nvidia.html
 node dist/src/cli.js audit --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3 --format markdown
 
 # 5. 查看支持的 10 家全球大模型厂商配置状态，一键跑多模型横向评测榜单
 node dist/src/cli.js providers
 node dist/src/cli.js benchmark --providers mock --out reports/benchmark.md
 
-# 6. 事务化自动修复闭环（支持 Dry-Run 预览、真机写回、模拟冲突自动回滚与前后 PNG 导出）
+# 6. 事务化自动修复闭环 + 大厂风画布自动美化（支持 Dry-Run 预览、真机写回、模拟冲突自动回滚、虚线分区与工程注记）
 node dist/src/cli.js fix --netlist examples/case1_usbc_555/board.net --dry-run
 node dist/src/cli.js fix --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3 --dry-run
-node dist/src/cli.js fix --session <session-id> --apply --export-png
+node dist/src/cli.js fix --session <session-id> --apply --nvidia-style --export-png
 node dist/src/cli.js fix --session <session-id> --apply --simulate-conflict
+node dist/src/cli.js style --session <session-id> --title "MY BOARD ENTERPRISE STANDARD"
 
-# 7. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 类致命坑含 NE555→TLC555 → 验证回滚 → 自动修图归零）
+# 7. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 坑 → 验证回滚 → 自动修图归零 → 大厂虚线分区+注记渲染）
 node scripts/e2e-live-demo.mjs
 ```
 
@@ -97,13 +99,13 @@ node scripts/e2e-live-demo.mjs
 
 ---
 
-## 真机闭环实测对比（嘉立创 EDA 专业版 v4.1.117）
+## 真机闭环实测对比（嘉立创 EDA 专业版 v4.1.117 · 含 NVIDIA 大厂规范渲染）
 
-在原生严格 DRC 返回 **0 Error** 的情况下，`SchGuard-AI` 自动检出全部 **5 项打板变砖级致命缺陷**（`USB1.CC1/CC2` 缺 `5.1kΩ` 下拉、`U2` 单节 3.7V 锂电直驱最低 4.5V `NE555P` 欠压、`C5` 误绑 `F0805` 保险丝、`LED1` 阳阴极反接），先通过模拟冲突验证 **100% 无损原子回滚**（含宽符号修剪导线与级联 `NetLabel` 完整还原），再经事务化引擎自动写回后达成 **Critical `5 → 0` · 审图总发现 `0` · 原生严格 DRC `0 Error / 0 Warning`**：
+在原生严格 DRC 返回 **0 Error** 的情况下，`SchGuard-AI` 自动检出全部 **5 项打板变砖级致命缺陷**（`USB1.CC1/CC2` 缺 `5.1kΩ` 下拉、`U2` 单节 3.7V 锂电直驱最低 4.5V `NE555P` 欠压、`C5` 误绑 `F0805` 保险丝、`LED1` 阳阴极反接），先通过模拟冲突验证 **100% 无损原子回滚**，再经事务化引擎自动写回后达成 **Critical `5 → 0` · 审图总发现 `0` · 原生严格 DRC `0 Error / 0 Warning`**，并一键叠加 **NVIDIA `P3768-A04` 风格大厂可读性标注**（居中黑体页标题、零重叠多色功能模块虚线分组框、自动补丁隔离区、右上角电源拓扑与公式级工程注记框）：
 
-| 修复前（原生 DRC 放行 5 项致命硬伤，含 NE555P 欠压） | 修复后（自动补 5.1k 下拉 / NE555→TLC555 修剪重连 / 换真电容 / 翻转 LED） |
+| 修复前（无分区、无注记，原生 DRC 放行 5 项致命硬伤） | 修复并规范化后（5 坑全清零 + 大厂虚线模块分区 + 电源拓扑与公式注记，DRC=0） |
 | --- | --- |
-| ![修复前原理图](./docs/assets/e2e-before.png) | ![修复后原理图](./docs/assets/e2e-after.png) |
+| ![修复前原理图](./docs/assets/e2e-before.png) | ![修复并规范化后原理图](./docs/assets/e2e-after.png) |
 
 ---
 
@@ -111,10 +113,11 @@ node scripts/e2e-live-demo.mjs
 
 详细量化验收清单与实时完成度见 **[ACCEPTANCE.md](./ACCEPTANCE.md)**：
 
-- [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）网表解析器、电源树与电压域自动推导、子电路切片、6 大审查域确定性规则与自动化测试
-- [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化审查报告、一键多模型评测 Runner
-- [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、操作前快照与冲突原子回滚、原生严格 DRC 门禁复验、真机端到端实测通过
-- [ ] **M4 完整 `.eprj3` 交付集与多模型实测榜单**：补齐 3 组真实工程样例、十家大模型线上实测记录与全流程演示视频
+- [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）与离线 `.eprj3`/`.esch2` 解析器、多级有向电源树与子电路切片、6 大电气规则域
+- [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化报告、一键多模型评测 Runner
+- [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、宽符号修剪与 `NetLabel` 级联保护、操作前快照与冲突 100% 原子回滚、原生严格 DRC 门禁复验
+- [x] **M4/M5 大厂原理图工程规范引擎（NVIDIA `P3768-A04` 范式）**：第 7 审查域可读性评分与命名审计、SVG 系统框图与多级电源拓扑图自动绘制、JLCEDA 画布实景零重叠虚线分区框与公式级工程注记框一键标注（`schguard style` / `--nvidia-style`）、`SKILL.md` 8 条 AI 画图黄金法则、3 组 `examples/` 完整案例与 21/21 自动化测试全绿
+- [ ] **终审冲刺**：填入真实 API Key 运行多厂商 `benchmark` 落盘实测榜单 + 录制全流程演示视频
 
 ---
 

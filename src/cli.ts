@@ -22,7 +22,8 @@ import {
 import { enhanceAuditWithLlm } from './llm/reviewer.js';
 import { renderHtmlReport } from './report/html.js';
 import { renderMarkdownReport } from './report/markdown.js';
-import { runDeterministicAudit } from './rules/engine.js';
+import { runDeterministicAudit, runFullAuditWithStyle } from './rules/engine.js';
+import { applyNvidiaStyleAnnotations } from './style/nvidia-annotator.js';
 
 function parseArgs(argv: string[]) {
   const command = argv[0] || 'help';
@@ -52,10 +53,11 @@ Usage:
   schguard providers                             列出支持的 10 家全球模型厂商及环境变量配置状态
   schguard inspect --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
   schguard audit   --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
-                   [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
+                   [--style-audit] [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
                    [--format markdown|html|json] [--out <file>]
-  schguard fix     --session <id> [--dry-run | --apply] [--simulate-conflict] [--export-png] [--out <result.json>]
+  schguard fix     --session <id> [--dry-run | --apply] [--nvidia-style] [--simulate-conflict] [--export-png] [--out <result.json>]
   schguard fix     --netlist <file.net> | --eprj3 <dir_or_esch2> --dry-run [--out <plan.json>]
+  schguard style   --session <id> [--title "PAGE TITLE"]  一键添加 NVIDIA 大厂风格虚线分区框、主标题与电源树/公式注释
   schguard benchmark [--providers all|mock|deepseek,qwen,...] [--model <name>] [--out <report.md>]
 `);
 }
@@ -137,7 +139,10 @@ async function main() {
 
   if (command === 'audit') {
     const { graph, source } = await loadGraphFromFlags(flags);
-    let report = runDeterministicAudit(graph, source);
+    let report =
+      flags['style-audit'] === 'true'
+        ? runFullAuditWithStyle(graph, source)
+        : runDeterministicAudit(graph, source);
 
     if (flags.provider) {
       const providerConfig = resolveProvider(flags.provider, {
@@ -212,9 +217,26 @@ async function main() {
       console.log(outJson);
     }
 
+    if (txResult.status === 'committed' && flags['nvidia-style'] === 'true') {
+      const freshSnap = await bridge.captureSessionSnapshot(flags.session);
+      const freshGraph = buildSemanticGraph(parseProtel2Netlist(freshSnap.protel2Netlist), freshSnap.projectName);
+      const styleRes = await applyNvidiaStyleAnnotations(bridge, flags.session, freshGraph, flags.title);
+      console.error(`[SchGuard-AI] NVIDIA 大厂风格分区框与注释已应用: boxes=${styleRes.boxesDrawn}, drcErrors=${styleRes.drcErrors}`);
+    }
+
     if (txResult.status === 'failed') {
       process.exitCode = 1;
     }
+    return;
+  }
+
+  if (command === 'style') {
+    if (!flags.session) {
+      throw new Error('schguard style 需要指定实时嘉立创 EDA 会话：--session <session-id>');
+    }
+    const { graph } = await loadGraphFromFlags(flags);
+    const res = await applyNvidiaStyleAnnotations(bridge, flags.session, graph, flags.title);
+    console.log(JSON.stringify(res, null, 2));
     return;
   }
 
