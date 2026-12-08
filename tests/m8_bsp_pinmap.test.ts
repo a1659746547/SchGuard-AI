@@ -9,6 +9,7 @@ import {
   renderPinMapHeader,
   renderPinMapMarkdown
 } from '../src/bsp/pinmap-generator.js';
+import { mergeNativeDrcViolations, runFullAuditWithStyle } from '../src/rules/engine.js';
 
 const ESP32_VOICE_NETLIST = `
 [
@@ -254,4 +255,20 @@ test('M8: generateBspPinMap works end-to-end on repository case4_esp32_ble_iot n
   const hdr = renderPinMapHeader(report);
   assert.match(md, /ESP32/);
   assert.match(hdr, /#ifndef BOARD_PINS_CASE4_ESP32_BLE_IOT_H/);
+});
+
+test('v1.0.1: mergeNativeDrcViolations promotes MISSFOOTPRINT/MISSDEVICE to critical and deducts health score', () => {
+  const parsed = parseProtel2Netlist(ESP32_VOICE_NETLIST);
+  const graph = buildSemanticGraph(parsed, 'vibemic_drc_check');
+  const base = runFullAuditWithStyle(graph, 'session:mock');
+  const merged = mergeNativeDrcViolations(base, [
+    { type: 'fatalError', rule: 'MISSFOOTPRINT', primitives: [{ name: 'C4' }] },
+    { type: 'error', rule: 'MISSDEVICE', primitives: [{ name: 'D2' }] },
+    { type: 'warn', rule: 'ATTRMATCHCODE', primitives: [{ name: 'R8' }, { name: 'Y1' }] }
+  ]);
+
+  assert.ok(merged.findings.some((f) => f.ruleId === 'EDA-DRC-MISSFOOTPRINT' && f.severity === 'critical'));
+  assert.ok(merged.findings.some((f) => f.ruleId === 'EDA-DRC-MISSDEVICE' && f.severity === 'critical'));
+  assert.ok(merged.findings.some((f) => f.ruleId === 'EDA-DRC-ATTRMATCHCODE' && f.severity === 'warning'));
+  assert.ok((merged.summary.readabilityScore ?? 100) <= (base.summary.readabilityScore ?? 100) - 22);
 });

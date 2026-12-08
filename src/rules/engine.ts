@@ -63,6 +63,13 @@ const IC_VOLTAGE_SPECS: IcVoltageSpec[] = [
     minV: 2.5,
     maxV: 5.5,
     replacementHint: '输入电压范围为 2.5V~5.5V，输出电压公式 Vout = 0.6V * (1 + R1/R2)'
+  },
+  {
+    pattern: /\b(WS2812B|WS2812|SK6812)/i,
+    label: 'WS2812B/SK6812 智能 RGB LED',
+    minV: 3.7,
+    maxV: 5.3,
+    replacementHint: 'WS2812B 典型供电为 3.7V~5.3V（3.3V 供电易导致蓝灯不亮或偏色），建议改接 VSYS(3.7~4.2V) 或 5V 轨'
   }
 ];
 
@@ -948,7 +955,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '0.9.0',
+    version: '1.0.1',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {
@@ -982,5 +989,107 @@ export function runFullAuditWithStyle(graph: SemanticGraph, sourceLabel: string)
     },
     designNotes: styleAudit.designNotes,
     findings: allFindings
+  };
+}
+
+interface NativeDrcPrimitiveRef {
+  name?: string;
+  primitiveId?: string;
+}
+
+interface NativeDrcViolation {
+  type?: string;
+  rule?: string;
+  primitives?: NativeDrcPrimitiveRef[];
+}
+
+/**
+ * 将嘉立创 EDA 原生严格 DRC 违规（如 MISSFOOTPRINT / MISSDEVICE / SHOWDANDLING / ATTRMATCHCODE）
+ * 强制并入 SchGuard-AI 审计报告与健康评分，防止“转不了 PCB 却拿高分”的假绿盲区。
+ */
+export function mergeNativeDrcViolations(
+  report: AuditReport,
+  nativeDrcViolations?: unknown[]
+): AuditReport {
+  if (!Array.isArray(nativeDrcViolations) || nativeDrcViolations.length === 0) {
+    return report;
+  }
+
+  const extraFindings: ReviewFinding[] = [];
+  let scorePenalty = 0;
+
+  for (let i = 0; i < nativeDrcViolations.length; i++) {
+    const item = nativeDrcViolations[i] as NativeDrcViolation;
+    const rawType = String(item?.type ?? '').toLowerCase();
+    const rule = String(item?.rule ?? 'UNKNOWN').toUpperCase();
+    const names = Array.isArray(item?.primitives)
+      ? item.primitives
+          .map((p) => String(p?.name ?? p?.primitiveId ?? '').trim())
+          .filter(Boolean)
+      : [];
+    const targetList = names.length > 0 ? names : ['未命名图元'];
+
+    if (rawType === 'fatalerror' || rule === 'MISSFOOTPRINT' || rule === 'MISSDEVICE') {
+      scorePenalty += 10;
+      extraFindings.push({
+        id: `EDA-DRC-FATAL-${rule}-${i + 1}`,
+        ruleId: `EDA-DRC-${rule}`,
+        domain: 'native_drc',
+        severity: 'critical',
+        title: `原生严格 DRC 致命错误 [${rule}]：${targetList.join(', ')} 缺少器件或 PCB 封装`,
+        designators: targetList,
+        nets: [],
+        evidence: `嘉立创 EDA 原生 DRC 返回 ${item.type}/${rule}。缺失器件属性或 PCB 封装将直接导致无法转 PCB 与贴片生产。`,
+        recommendation:
+          '严禁在原理图中放置无封装纯符号。请通过 eda.lib_Device.search 检索真实立创商城器件（带 deviceUuid + libraryUuid）原地替换并重跑 DRC。',
+        autoFixable: false
+      });
+    } else if (rawType === 'error') {
+      scorePenalty += 6;
+      extraFindings.push({
+        id: `EDA-DRC-ERR-${rule}-${i + 1}`,
+        ruleId: `EDA-DRC-${rule}`,
+        domain: 'native_drc',
+        severity: 'error',
+        title: `原生严格 DRC 错误 [${rule}]：${targetList.join(', ')}`,
+        designators: targetList,
+        nets: [],
+        evidence: `嘉立创 EDA 原生 DRC 返回 error/${rule}，存在断连、悬空线头、引脚冲突或未标 No-Connect 等语法错误。`,
+        recommendation: '检查对应引脚连线、T 型节点或补充 No-Connect 标记，确保原生严格 DRC 归零。',
+        autoFixable: false
+      });
+    } else {
+      scorePenalty += 2;
+      extraFindings.push({
+        id: `EDA-DRC-WARN-${rule}-${i + 1}`,
+        ruleId: `EDA-DRC-${rule}`,
+        domain: 'native_drc',
+        severity: 'warning',
+        title: `原生 DRC 警告 [${rule}]：${targetList.join(', ')}`,
+        designators: targetList,
+        nets: [],
+        evidence: `嘉立创 EDA 原生 DRC 返回 ${item.type || 'warn'}/${rule}（常见原因为修改了元件参数/阻值但未匹配真实立创物料编码）。`,
+        recommendation: '核对对应器件的立创料号与参数是否一致，避免 BOM 下单错料。',
+        autoFixable: false
+      });
+    }
+  }
+
+  const merged = [...extraFindings, ...report.findings];
+  const nextScore = Math.max(0, (report.summary.readabilityScore ?? 100) - scorePenalty);
+
+  return {
+    ...report,
+    summary: {
+      ...report.summary,
+      readabilityScore: nextScore,
+      findingsTotal: merged.length,
+      critical: merged.filter((f) => f.severity === 'critical').length,
+      error: merged.filter((f) => f.severity === 'error').length,
+      warning: merged.filter((f) => f.severity === 'warning').length,
+      info: merged.filter((f) => f.severity === 'info').length,
+      autoFixableCount: merged.filter((f) => f.autoFixable).length
+    },
+    findings: merged
   };
 }

@@ -88,6 +88,7 @@ export interface ReviewFinding {
     | 'part_selection_polarity'
     | 'mcu_minimal_system'
     | 'schematic_readability'
+    | 'native_drc'
     | 'data_quality';
   severity: Severity;
   title: string;

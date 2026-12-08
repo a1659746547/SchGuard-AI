@@ -18,6 +18,7 @@ import { EdaSessionFixDriver } from './fix/eda-executor.js';
 import { buildPatchPlan } from './fix/patch-planner.js';
 import { executeTransactionalFix } from './fix/transaction.js';
 import { buildSemanticGraph } from './graph/semantic-graph.js';
+import type { SemanticGraph } from './types.js';
 import {
   SCHEMATIC_DESIGN_METHODOLOGY,
   VENDOR_REFERENCE_STANDARDS,
@@ -32,7 +33,7 @@ import {
 import { enhanceAuditWithLlm } from './llm/reviewer.js';
 import { renderHtmlReport } from './report/html.js';
 import { renderMarkdownReport } from './report/markdown.js';
-import { runDeterministicAudit, runFullAuditWithStyle } from './rules/engine.js';
+import { mergeNativeDrcViolations, runDeterministicAudit, runFullAuditWithStyle } from './rules/engine.js';
 import { applyNvidiaStyleAnnotations } from './style/nvidia-annotator.js';
 
 function parseArgs(argv: string[]) {
@@ -77,7 +78,9 @@ Usage:
 `);
 }
 
-async function loadGraphFromFlags(flags: Record<string, string>) {
+async function loadGraphFromFlags(
+  flags: Record<string, string>
+): Promise<{ graph: SemanticGraph; source: string; nativeDrcViolations?: unknown[] }> {
   if (flags.eprj3) {
     const absPath = path.resolve(flags.eprj3);
     const parsed = parseEprj3Offline(absPath);
@@ -104,7 +107,11 @@ async function loadGraphFromFlags(flags: Record<string, string>) {
     }
     const parsed = parseProtel2Netlist(snap.protel2Netlist);
     const graph = buildSemanticGraph(parsed, snap.projectName);
-    return { graph, source: `session:${flags.session} (${snap.projectName})` };
+    return {
+      graph,
+      source: `session:${flags.session} (${snap.projectName})`,
+      nativeDrcViolations: snap.nativeDrcViolations
+    };
   }
 
   throw new Error('请提供 --session <session-id>、--eprj3 <path> 或 --netlist <file.net>');
@@ -153,11 +160,15 @@ async function main() {
   }
 
   if (command === 'audit') {
-    const { graph, source } = await loadGraphFromFlags(flags);
+    const { graph, source, nativeDrcViolations } = await loadGraphFromFlags(flags);
     let report =
       flags['style-audit'] === 'true'
         ? runFullAuditWithStyle(graph, source)
         : runDeterministicAudit(graph, source);
+
+    if (nativeDrcViolations && nativeDrcViolations.length > 0) {
+      report = mergeNativeDrcViolations(report, nativeDrcViolations);
+    }
 
     if (flags.provider) {
       const providerConfig = resolveProvider(flags.provider, {
