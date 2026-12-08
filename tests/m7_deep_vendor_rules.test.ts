@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { parseProtel2Netlist } from '../src/eda/netlist.js';
 import { buildSemanticGraph } from '../src/graph/semantic-graph.js';
 import { runFullAuditWithStyle } from '../src/rules/engine.js';
-import { VENDOR_REFERENCE_STANDARDS } from '../src/knowledge/vendor-patterns.js';
+import {
+  SCHEMATIC_DESIGN_METHODOLOGY,
+  VENDOR_REFERENCE_STANDARDS,
+  renderDesignGuideMarkdown
+} from '../src/knowledge/vendor-patterns.js';
 import { matchSpecCardsForComponents } from '../src/datasheet/spec-cards.js';
 
 function auditNetlist(netlist: string) {
@@ -342,4 +346,35 @@ test('M7: All 8 Tier-1 vendors are individually represented and new spec cards m
     { designator: 'D1', partName: 'PRTR5V0U2X', value: 'PRTR5V0U2X', footprint: 'SOT143B' }
   ]);
   assert.equal(matched.length, 5, 'All 5 newly distilled M7 spec cards must match');
+});
+
+test('M7: 6-pillar Tier-1 schematic design methodology & STYLE-IC-GENERIC-DISPLAY-NAME check', () => {
+  const pillars = new Set(SCHEMATIC_DESIGN_METHODOLOGY.map((m) => m.pillar));
+  for (const p of ['architecture', 'layout', 'naming', 'circuits', 'annotations', 'workflow']) {
+    assert.ok(pillars.has(p as never), `Missing methodology pillar: ${p}`);
+  }
+  const md = renderDesignGuideMarkdown('layout');
+  assert.ok(md.includes('LAY-01') && md.includes('LAY-02') && md.includes('LAY-03'), 'Expected layout rules in rendered guide');
+
+  const genericValNetlist = `
+[
+U2
+WIREL-MODULE
+ESP32-S3-WROOM-1-N16R8
+2.4GHz
+]
+(
+VDD_3V3_SYS
+U2-2 ESP32-3V3 Power
+)
+(
+GND
+U2-1 ESP32-GND Power
+)
+`;
+  const genericReport = auditNetlist(genericValNetlist);
+  assert.ok(
+    genericReport.findings.some((f) => f.ruleId === 'STYLE-IC-GENERIC-DISPLAY-NAME'),
+    'Expected STYLE-IC-GENERIC-DISPLAY-NAME when IC value displays 2.4GHz instead of part number'
+  );
 });

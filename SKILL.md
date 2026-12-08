@@ -36,6 +36,11 @@ description: >-
    ```bash
    schguard style --session <session-id> --title "TYPE-C POWER & MCU BOARD"
    ```
+6. **随时按维度查阅跨 8 大厂原理图工程设计方法论（完整文档见 [`docs/TIER1_SCHEMATIC_DESIGN_GUIDE.md`](./docs/TIER1_SCHEMATIC_DESIGN_GUIDE.md)）**
+   ```bash
+   schguard guide --pillar layout
+   schguard guide --pillar circuits
+   ```
 
 ---
 

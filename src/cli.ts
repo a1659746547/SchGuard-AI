@@ -14,6 +14,11 @@ import { buildPatchPlan } from './fix/patch-planner.js';
 import { executeTransactionalFix } from './fix/transaction.js';
 import { buildSemanticGraph } from './graph/semantic-graph.js';
 import {
+  SCHEMATIC_DESIGN_METHODOLOGY,
+  VENDOR_REFERENCE_STANDARDS,
+  renderDesignGuideMarkdown
+} from './knowledge/vendor-patterns.js';
+import {
   PROVIDER_PRESETS,
   listConfiguredProviders,
   resolveProvider,
@@ -45,12 +50,14 @@ function parseArgs(argv: string[]) {
 }
 
 function printHelp() {
-  console.log(`SchGuard-AI v0.3.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
+  console.log(`SchGuard-AI v0.7.0 — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
 
 Usage:
   schguard doctor                                检查本机嘉立创 EDA CLI 与桥接状态
   schguard sessions                              列出当前运行中的嘉立创 EDA 会话
   schguard providers                             列出支持的 10 家全球模型厂商及环境变量配置状态
+  schguard guide   [--pillar architecture|layout|naming|circuits|annotations|workflow] [--format markdown|json]
+                                                 输出跨 8 大厂原理图工程设计方法论指南
   schguard inspect --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
   schguard audit   --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
                    [--style-audit] [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
@@ -237,6 +244,20 @@ async function main() {
     const { graph } = await loadGraphFromFlags(flags);
     const res = await applyNvidiaStyleAnnotations(bridge, flags.session, graph, flags.title);
     console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === 'guide') {
+    const pillar = flags.pillar;
+    const fmt = (flags.format || 'markdown').toLowerCase();
+    if (fmt === 'json') {
+      const items = pillar
+        ? SCHEMATIC_DESIGN_METHODOLOGY.filter((m) => m.pillar === pillar.toLowerCase())
+        : SCHEMATIC_DESIGN_METHODOLOGY;
+      console.log(JSON.stringify({ vendors: VENDOR_REFERENCE_STANDARDS, methodology: items }, null, 2));
+    } else {
+      console.log(renderDesignGuideMarkdown(pillar));
+    }
     return;
   }
 

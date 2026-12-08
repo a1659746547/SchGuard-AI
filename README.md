@@ -84,8 +84,9 @@ node dist/src/cli.js audit --netlist examples/case1_usbc_555/board.net --format 
 node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --style-audit --provider mock --format html --out reports/case2_nvidia.html
 node dist/src/cli.js audit --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3 --format markdown
 
-# 5. 查看支持的 10 家全球大模型厂商配置状态，一键跑多模型横向评测榜单
+# 5. 查看支持的 10 家全球大模型厂商配置状态，一键输出跨 8 大厂原理图设计方法论指南或跑多模型榜单
 node dist/src/cli.js providers
+node dist/src/cli.js guide --pillar layout
 node dist/src/cli.js benchmark --providers mock --out reports/benchmark.md
 
 # 6. 事务化自动修复闭环 + 大厂风画布自动美化（支持 Dry-Run 预览、真机写回、模拟冲突自动回滚、虚线分区与工程注记）
