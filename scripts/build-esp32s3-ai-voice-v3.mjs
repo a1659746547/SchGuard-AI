@@ -20,7 +20,14 @@ async function main() {
   const buildCode = `
     let step = 'init';
     try {
-      const proj = await eda.dmt_Project.getCurrentProjectInfo();
+      let proj = await eda.dmt_Project.getCurrentProjectInfo();
+      if (!proj || !proj.uuid) {
+        const knownUuid = '1000d2a697d04059910a84cc340611d1';
+        await eda.dmt_Project.openProject(knownUuid);
+        await eda.dmt_Project.waitForReady(knownUuid, 30000);
+        await new Promise(r => setTimeout(r, 1200));
+        proj = await eda.dmt_Project.getCurrentProjectInfo();
+      }
       let schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
       const sch = schs.find(Boolean);
       if (!sch) throw new Error('No schematic found in current project');
@@ -276,32 +283,27 @@ async function main() {
       }
 
       // =====================================================================
-      // ZONE 2 (Bottom-Left, X: 60..525, Y: 95..540): TP4056 + AUTO PATH + ME6211 LDO
+      // ZONE 2A (Mid-Left, X: 60..525, Y: 375..555): TP4056 LIPO CHARGER (600mA)
       // =====================================================================
-      step = 'zone2_lipo_power';
-      // 2A. TP4056 LiPo Charger (600mA: R_PROG = 2k)
-      const u4 = await addDev('C9900002169', 'U4', 240, 440, 0);
+      step = 'zone2a_charger';
+      const u4 = await addDev('C9900002169', 'U4', 250, 480, 0);
       const u4Map = {};
       for (const p of u4.pins) u4Map[String(p.pinName).toUpperCase()] = p;
-      // Left pins: TEMP(+10), PROG(0), GND(-10), VCC(-20)
       await wireGroundSide(u4Map['TEMP'], 20);
-      // PROG -> R_PROG (2k) -> GND
-      const rProg = await addDev('C22975', 'R9', 130, 400, 90);
+      await wireGroundSide(u4Map['GND'], 20);
+      await addMergedCapBank([{ lcscId: 'C19702', des: 'C11', x: 150, y: 440 }], 'VBUS_5V', u4Map['VCC']);
+
+      const rProg = await addDev('C22975', 'R9', 100, 440, 90);
       const rpTop = rProg.pins.reduce((a, b) => (a.y >= b.y ? a : b));
       const rpBot = rProg.pins.reduce((a, b) => (a.y <= b.y ? a : b));
       addWire([[u4Map['PROG'].x, u4Map['PROG'].y], [rpTop.x, u4Map['PROG'].y], [rpTop.x, rpTop.y]]);
       addWire([[rpBot.x, rpBot.y], [rpBot.x, rpBot.y - 20]]);
       await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: rpBot.x, y: rpBot.y - 20, rotation: 0 });
-      await wireGroundSide(u4Map['GND'], 20);
-      // VCC -> C11 (10uF) -> VBUS_5V
-      await addMergedCapBank([{ lcscId: 'C19702', des: 'C11', x: 90, y: 390 }], 'VBUS_5V', u4Map['VCC']);
 
-      // Right pins: EP(+20), CE(+10), CHRG(0), STDBY(-10), BAT(-20)
       await wireGroundSide(u4Map['EP'], 20);
-      await wirePowerPin(u4Map['CE'], 'VBUS_5V', 30, 40);
-      // CHRG -> Charge LED cleanly placed above (VBUS_5V -> R10 1k -> LED3 A->K -> CHRG, zero overlap with C12!)
-      const rChg = await addDev('C21190', 'R10', 380, 500, 0);
-      const ledChg = await addDev('C72043', 'LED3', 380, 450, 0); // rot=0 => A right, C left!
+      await wirePowerPin(u4Map['CE'], 'VBUS_5V', 30, 30);
+      const rChg = await addDev('C21190', 'R10', 390, 520, 0);
+      const ledChg = await addDev('C72043', 'LED3', 390, 480, 0);
       const rcL = rChg.pins.reduce((a, b) => (a.x <= b.x ? a : b));
       const rcR = rChg.pins.reduce((a, b) => (a.x >= b.x ? a : b));
       const lcA = ledChg.pins.find(p => String(p.pinName).toUpperCase() === 'A');
@@ -312,53 +314,67 @@ async function main() {
       addWire([[lcC.x, lcC.y], [lcC.x - 10, lcC.y], [lcC.x - 10, u4Map['CHRG'].y], [u4Map['CHRG'].x, u4Map['CHRG'].y]]);
       await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: u4.pid, pinId: u4Map['STDBY'].pinId, noConnect: true });
 
-      // BAT -> C12 (10uF) cleanly shifted right to x=430 (clear of LED3!) + BAT1 (PH2.0-2P) on VBAT_3V7!
-      await addMergedCapBank([{ lcscId: 'C19702', des: 'C12', x: 430, y: 390 }], 'VBAT_3V7', u4Map['BAT']);
-      const bat1 = await addDev('C9900014607', 'BAT1', 500, 435, 0);
+      await addMergedCapBank([{ lcscId: 'C19702', des: 'C12', x: 430, y: 430 }], 'VBAT_3V7', u4Map['BAT']);
+      const bat1 = await addDev('C9900014607', 'BAT1', 500, 465, 0);
       for (const p of bat1.pins) {
         if (String(p.pinNumber) === '1') await wirePowerPin(p, 'VBAT_3V7', 20, 20);
         else await wireGroundPin(p, 20, 20);
       }
 
-      // 2B. Auto Power Path Switch (AO3401A PMOS + 1N5819WS Schottky + 100k R11) -> VSYS_PWR
-      const d2 = await addDev('C2903903', 'D2', 130, 290, 180); // rot=180 => A left, K right
+      // =====================================================================
+      // ZONE 2B (Bottom-Left, X: 60..525, Y: 95..335): AUTO POWER PATH + ME6211 3V3 LDO
+      // (Wide 25-unit clean gap below Zone 2A!)
+      // =====================================================================
+      step = 'zone2b_path_ldo';
+      // D2 (1N5819WS) at y=280 & R11 (100k) at x=90 share ONE single VBUS_5V at (90, 310)!
+      const d2 = await addDev('C2903903', 'D2', 140, 280, 180); // rot=180 => A left(120,280), K right(160,280)
       const d2A = d2.pins.find(p => String(p.pinName).toUpperCase() === 'A');
       const d2K = d2.pins.find(p => String(p.pinName).toUpperCase() === 'K');
-      await wirePowerPin(d2A, 'VBUS_5V', 20, 20);
 
-      const q1 = await addDev('C5122001', 'Q1', 190, 230, 0); // D top, S bot, G left
+      const rG = await addDev('C25803', 'R11', 90, 200, 90); // top=(90,220), bot=(90,180)
+      const rgTop = rG.pins.reduce((a, b) => (a.y >= b.y ? a : b));
+      const rgBot = rG.pins.reduce((a, b) => (a.y <= b.y ? a : b));
+      // Shared VBUS_5V bus at x=90: feeds D2.A (y=280), Q1.G (y=210), and R11.top (y=220) with ONE single Power flag at (90,300)!
+      addWire([[90, 300], [90, d2A.y]]);
+      addWire([[90, d2A.y], [d2A.x, d2A.y]]);
+      addWire([[90, d2A.y], [90, rgTop.y]]);
+      await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: 'VBUS_5V', x: 90, y: 300, rotation: 0 });
+      addWire([[rgBot.x, rgBot.y], [rgBot.x, rgBot.y - 20]]);
+      await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: rgBot.x, y: rgBot.y - 20, rotation: 0 });
+
+      // Q1 (AO3401A PMOS) at (180, 210): D=(180,230) -> VBAT_3V7 at (180,250) (cleanly 30 below D2 y=280!), S=(180,190), G=(160,210)
+      const q1 = await addDev('C5122001', 'Q1', 180, 210, 0);
       const q1D = q1.pins.find(p => String(p.pinName).toUpperCase() === 'D');
       const q1S = q1.pins.find(p => String(p.pinName).toUpperCase() === 'S');
       const q1G = q1.pins.find(p => String(p.pinName).toUpperCase() === 'G');
       await wirePowerPin(q1D, 'VBAT_3V7', 0, 20);
-      const rG = await addVertTwoPin('C25803', 'R11', 120, 200, 'VBUS_5V', 'GND', 'Power', 'Ground');
-      addWire([[q1G.x, q1G.y], [rG.pTop.x, q1G.y], [rG.pTop.x, rG.pTop.y]]);
+      addWire([[q1G.x, q1G.y], [130, q1G.y], [130, rgTop.y], [rgTop.x, rgTop.y]]);
       // Merge D2 Cathode + Q1 Source -> VSYS_PWR bus at x=230!
-      addWire([[d2K.x, d2K.y], [230, d2K.y], [230, q1S.y], [q1S.x, q1S.y]]);
+      addWire([[d2K.x, d2K.y], [230, d2K.y]]);
+      addWire([[230, d2K.y], [230, q1S.y]]);
+      addWire([[q1S.x, q1S.y], [230, q1S.y]]);
 
-      // 2C. ME6211C33M5G-N Low-Dropout 3.3V LDO (handles 3.5V..6V LiPo & USB cleanly!)
-      const u1 = await addDev('C82942', 'U1', 340, 230, 0);
+      // ME6211C33M5G-N Low-Dropout 3.3V LDO at (340, 220)
+      const u1 = await addDev('C82942', 'U1', 340, 220, 0);
       const u1Vin = u1.pins.find(p => String(p.pinName).toUpperCase() === 'VIN');
       const u1Vss = u1.pins.find(p => String(p.pinName).toUpperCase() === 'VSS');
       const u1Ce = u1.pins.find(p => String(p.pinName).toUpperCase() === 'CE');
       const u1Nc = u1.pins.find(p => String(p.pinName).toUpperCase() === 'NC');
       const u1Vout = u1.pins.find(p => String(p.pinName).toUpperCase() === 'VOUT');
-      // Zero-crossing routing around sandwiched VSS pin: VSS goes 20 left to outward GND; VIN & CE connect cleanly to x=230 VSYS bus!
       await wireGroundSide(u1Vss, 20);
       await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: u1.pid, pinId: u1Nc.pinId, noConnect: true });
       addWire([[230, u1Vin.y], [u1Vin.x, u1Vin.y]]);
       addWire([[230, u1Ce.y], [u1Ce.x, u1Ce.y]]);
-      addWire([[230, u1Vin.y], [230, u1Ce.y]]);
-      await addMergedCapBank([{ lcscId: 'C19702', des: 'C2', x: 230, y: 170 }], 'VSYS_PWR', { x: 230, y: u1Ce.y });
+      await addMergedCapBank([{ lcscId: 'C19702', des: 'C2', x: 230, y: 160 }], 'VSYS_PWR', { x: 230, y: u1Ce.y });
       await addMergedCapBank(
         [
-          { lcscId: 'C45783', des: 'C3', x: 430, y: 210 },
-          { lcscId: 'C28233', des: 'C4', x: 480, y: 210 }
+          { lcscId: 'C45783', des: 'C3', x: 430, y: 200 },
+          { lcscId: 'C28233', des: 'C4', x: 480, y: 200 }
         ],
         'VDD_3V3_SYS',
         u1Vout
       );
-      await addLedChain('R3', 'LED1', 'C72043', 350, 130, 'VDD_3V3_SYS', true);
+      await addLedChain('R3', 'LED1', 'C72043', 350, 125, 'VDD_3V3_SYS', true);
 
       // =====================================================================
       // ZONE 3 (Top-Center, X: 550..1060, Y: 430..955): ESP32-S3-WROOM-1-N16R8 CORE
@@ -545,7 +561,7 @@ async function main() {
 
       await new Promise(r => setTimeout(r, 1200));
       try { await eda.sch_Document.save(); } catch {}
-      return { id, wireQueue, labelQueue };
+      return { id, pageUuid: pgFinal.uuid, wireQueue, labelQueue };
     } catch (e) {
       throw new Error('Failed at [' + step + ']: ' + (e && e.message ? e.message : String(e)));
     }
@@ -555,11 +571,13 @@ async function main() {
   if (!buildRes.ok) throw new Error('Build V3 failed: ' + JSON.stringify(buildRes.error));
   console.log('[ESP32-S3 V3] Placed all parts on V3_LiPo_TFT');
 
-  // Step 2a: Draw all wires via native SCH_PrimitiveWire.create + attach NetLabels
-  const { id: docId, wireQueue, labelQueue } = buildRes.value;
+  // Step 2a: Ensure V3_LiPo_TFT tab is active, then draw all wires via SCH_PrimitiveWire.create + attach NetLabels
+  const { id: docId, pageUuid, wireQueue, labelQueue } = buildRes.value;
   const wireCode = `
     for (const flat of __CLI__.args.wireQueue) {
-      await eda.sch_PrimitiveWire.create(flat);
+      if (!Array.isArray(flat) || flat.length < 4) continue;
+      if (flat.length === 4 && flat[0] === flat[2] && flat[1] === flat[3]) continue;
+      try { await eda.sch_PrimitiveWire.create(flat); } catch {}
     }
     try { await eda.sch_Document.save(); } catch {}
     await new Promise(r => setTimeout(r, 500));
@@ -569,7 +587,7 @@ async function main() {
     try { await eda.sch_Document.save(); } catch {}
     return { ok: true };
   `;
-  await bridge.invoke(sessionId, wireCode, { wireQueue, labelQueue, docId }, 90000);
+  await bridge.invoke(sessionId, wireCode, { pageUuid, wireQueue, labelQueue, docId }, 90000);
 
   // Step 2b: Fix U2 display name + draw 7 enterprise dashed boxes & notes + export PNG
   const styleCode = `
@@ -588,8 +606,9 @@ async function main() {
       'ESP32-S3 AI VOICE ASSISTANT V3  —  LIPO CHARGER + AUTO PATH + SPI TFT COLOR LCD',
       0, '#0F172A', 'Arial', 19, true, false, false, 4
     );
-    await drawBox(60, 580, 525, 955, '01. USB TYPE-C 5V INPUT & ESD PROTECTION (90R DIFF)', '#0369A1', true);
-    await drawBox(60, 95, 525, 540, '02. TP4056 LIPO CHARGER (600mA) + AO3401 PATH + ME6211 3V3', '#B45309', true);
+    await drawBox(60, 585, 525, 955, '01. USB TYPE-C 5V INPUT & ESD PROTECTION (90R DIFF)', '#0369A1', true);
+    await drawBox(60, 380, 525, 558, '02A. TP4056 LIPO CHARGER (600mA) & BATTERY', '#B45309', true);
+    await drawBox(60, 95, 525, 335, '02B. AUTO POWER PATH (AO3401/1N5819) & ME6211 3V3', '#C2410C', true);
     await drawBox(550, 430, 1060, 955, '03. ESP32-S3-WROOM-1-N16R8 AI CORE & RESET/BOOT', '#1D4ED8', true);
     await drawBox(550, 95, 875, 385, '04. 2.0" SPI TFT COLOR LCD (ST7789 8P) & AI LED', '#0F766E', true);
     await drawBox(1090, 700, 1545, 955, '05. I2S MEMS DIGITAL MIC (INMP441)', '#6D28D9', true);
