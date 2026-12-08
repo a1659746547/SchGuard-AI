@@ -61,3 +61,14 @@ description: >-
 14. **外露高速接口必加低容 ESD 与磁珠**：所有通信型 USB/Type-C、以太网、HDMI 口紧贴母座加低结电容 TVS/ESD（`PRTR5V0U2X` / `USBLC6` / `ECMF02` / `LESD5D5.0CT1G`），USB 入口建议配合磁珠滤波与测试点。
 15. **模拟地单点桥接与 Kelvin 远端采样**：含音频/高精度 ADC 时使用 `AGND` 与 `GND` 经 `0Ω` 单点桥接；大电流 Buck 反馈采样点采用 `*Shortpad` / Kelvin 走线；关键量产测试点集中管理。
 16. **严禁悬空与无确认直改**：所有刻意未用引脚必须显式标 `No-Connect`（并参考 Nordic 在 Cover 页说明 `No ERC` 图例），保证原生严格 DRC = 0 Error / 0 Warning；修改已有工程前务必 `--dry-run` 并留存快照。
+
+---
+
+## 会话窗口防泄漏规范（零僵尸窗口铁律）
+
+驱动嘉立创 EDA CLI 时，AI Agent 必须严格管理窗口生命周期，防止在用户桌面堆出一堆多余窗口：
+
+1. **审图/修图/美化严禁新开窗口**：执行 `inspect` / `audit` / `fix` / `style` 时，一律通过 `schguard sessions` 复用用户已打开的活跃会话（或离线直读 `.eprj3`），绝不调用 `lceda-pro open`。
+2. **新建/迭代原理图遵守「单窗复用」**：同一任务最多只打开 1 个 CLI 窗口；若需重绘或二次迭代，必须复用该 `sessionId`（或先执行 `lceda-pro session close --session <oldId> --destroy` 关闭旧窗后再开新窗）。
+3. **临时探测与自动化测试强制 `try / finally` 销毁**：凡是用于引脚探测、E2E 回归测试的临时窗口，必须在 `finally` 块中调用 `lceda-pro session close --session <id> --destroy` 自动清理，绝不遗留僵尸窗口。
+4. **绝不关闭用户自建窗口**：严禁对 `origin: "user"` 的会话执行 `close --destroy`。

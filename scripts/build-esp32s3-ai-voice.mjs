@@ -20,12 +20,26 @@ async function main() {
   const client = await bridge.detectClient();
   console.log(`[ESP32-S3] Detected EDA client: ${client.distribution} ${client.version || ''}`);
 
-  const opened = runEdaRaw(client.executable, ['open', '--headless', 'false']);
-  if (!opened.ok || !opened.value?.sessionId) {
-    throw new Error('Failed to open EDA session: ' + JSON.stringify(opened));
+  const sessionArgIdx = process.argv.indexOf('--session');
+  let sessionId = sessionArgIdx >= 0 ? process.argv[sessionArgIdx + 1] : '';
+  if (!sessionId) {
+    // Reuse existing alive user/cli session if available, avoid spawning extra windows
+    const listed = runEdaRaw(client.executable, ['session', 'list']);
+    const alive = (listed.ok && Array.isArray(listed.value) ? listed.value : []).find((s) => s.status === 'alive');
+    if (alive?.sessionId) {
+      sessionId = alive.sessionId;
+      console.log(`[ESP32-S3] Reusing existing alive session: ${sessionId}`);
+    } else {
+      const opened = runEdaRaw(client.executable, ['open', '--headless', 'false']);
+      if (!opened.ok || !opened.value?.sessionId) {
+        throw new Error('Failed to open EDA session: ' + JSON.stringify(opened));
+      }
+      sessionId = opened.value.sessionId;
+      console.log(`[ESP32-S3] Opened new session: ${sessionId}`);
+    }
+  } else {
+    console.log(`[ESP32-S3] Using requested session: ${sessionId}`);
   }
-  const sessionId = opened.value.sessionId;
-  console.log(`[ESP32-S3] Opened session: ${sessionId}`);
 
   const buildCode = `
     let step = 'init';
