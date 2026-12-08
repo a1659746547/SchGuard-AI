@@ -5,7 +5,8 @@ export type PatchActionType =
   | 'ADD_PULLUP_RESISTOR'
   | 'ADD_DECOUPLING_CAP'
   | 'REPLACE_COMPONENT'
-  | 'ROTATE_COMPONENT_180';
+  | 'ROTATE_COMPONENT_180'
+  | 'FIX_IC_DISPLAY_NAME';
 
 export interface PatchOperation {
   opId: string;
@@ -237,9 +238,12 @@ export function buildPatchPlan(report: AuditReport): PatchPlan {
       continue;
     }
 
-    if (f.ruleId === 'MCU-MISSING-DECOUPLING') {
+    if (f.ruleId === 'MCU-MISSING-DECOUPLING' || f.ruleId === 'MCU-STM32-VCAP-MISSING') {
       const mcuDes = f.designators[0] || 'U1';
       const powerNet = f.nets[0] || '3V3';
+      const isVcap = f.ruleId === 'MCU-STM32-VCAP-MISSING';
+      const lcscId = String(f.suggestedPatch?.params?.lcscId || (isVcap ? 'C49257' : 'C28233'));
+      const capacitance = String(f.suggestedPatch?.params?.capacitance || (isVcap ? '2.2uF' : '100nF'));
       const dedup = `DECOUP:${mcuDes}:${powerNet}`;
       if (seenKey.has(dedup)) continue;
       seenKey.add(dedup);
@@ -249,16 +253,72 @@ export function buildPatchPlan(report: AuditReport): PatchPlan {
         findingId: f.id,
         ruleId: f.ruleId,
         action: 'ADD_DECOUPLING_CAP',
-        description: `为 ${mcuDes} 的 ${powerNet} 电源轨补充 100nF (C28233) 去耦电容至 GND`,
+        description: isVcap
+          ? `为 ${mcuDes} 的 ${powerNet} 引脚补充 ${capacitance} 低 ESR (${lcscId}) 退耦电容至 GND`
+          : `为 ${mcuDes} 的 ${powerNet} 电源轨补充 ${capacitance} (${lcscId}) 去耦电容至 GND`,
         targetDesignators: [mcuDes],
         targetNets: [powerNet, 'GND'],
         params: {
           mcuDesignator: mcuDes,
           powerNet,
-          lcscId: 'C28233',
-          capacitance: '100nF'
+          lcscId,
+          capacitance
         }
       });
+      continue;
+    }
+
+    if (f.ruleId === 'SD-CARD-PULLUP-MISSING') {
+      const sdNets = Array.isArray(f.suggestedPatch?.params?.nets)
+        ? (f.suggestedPatch!.params.nets as string[])
+        : f.nets;
+      const powerNet = String(f.suggestedPatch?.params?.powerNet || '3V3');
+      const lcscId = String(f.suggestedPatch?.params?.lcscId || 'C25819');
+      for (const netName of sdNets) {
+        const dedup = `PULLUP:${netName}`;
+        if (seenKey.has(dedup)) continue;
+        seenKey.add(dedup);
+        plannedOperations.push({
+          opId: `OP-${opIndex++}`,
+          findingId: f.id,
+          ruleId: f.ruleId,
+          action: 'ADD_PULLUP_RESISTOR',
+          description: `为 MicroSD 信号线 ${netName} 补充 47kΩ (${lcscId}) 上拉电阻至 ${powerNet}`,
+          targetDesignators: f.designators,
+          targetNets: [netName, powerNet],
+          params: {
+            netName,
+            powerNet,
+            lcscId,
+            resistanceOhms: 47000
+          }
+        });
+      }
+      continue;
+    }
+
+    if (f.ruleId === 'STYLE-IC-GENERIC-DISPLAY-NAME') {
+      const items = Array.isArray(f.suggestedPatch?.params?.items)
+        ? (f.suggestedPatch!.params.items as Array<{ designator: string; targetName: string }>)
+        : [];
+      for (const item of items) {
+        const dedup = `RENAME_DISPLAY:${item.designator}`;
+        if (seenKey.has(dedup)) continue;
+        seenKey.add(dedup);
+        plannedOperations.push({
+          opId: `OP-${opIndex++}`,
+          findingId: f.id,
+          ruleId: f.ruleId,
+          action: 'FIX_IC_DISPLAY_NAME',
+          description: `将 ${item.designator} 图面显示名称修正为真实型号 ${item.targetName}`,
+          targetDesignators: [item.designator],
+          targetNets: [],
+          params: {
+            designator: item.designator,
+            targetName: item.targetName
+          }
+        });
+      }
       continue;
     }
 

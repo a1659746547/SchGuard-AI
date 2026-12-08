@@ -805,7 +805,11 @@ function checkStm32VcapPin(graph: SemanticGraph, findings: ReviewFinding[]) {
           nets: [vcap.netName],
           evidence: `参考 ST 官方 STM32H747I-DISCO (MB1248 P4 & P16 明确标注 Ceramic capacitor Low ESR <600m ohm, 2.2uF)，${comp.designator}.${vcap.pinName}（网络 ${vcap.netName}）未检测到对地滤波电容，将导致内部内核稳压器振荡、MCU 无法起振或随机复位。`,
           recommendation: `紧贴 ${comp.designator}.${vcap.pinName} 补接一颗 2.2µF 低 ESR (<600mΩ) X7R/X5R 陶瓷电容至 GND。`,
-          autoFixable: false
+          autoFixable: true,
+          suggestedPatch: {
+            action: 'ADD_DECOUPLING_CAP',
+            params: { designator: comp.designator, powerNet: vcap.netName, capacitance: '2.2uF', lcscId: 'C49257' }
+          }
         });
       }
     }
@@ -884,7 +888,11 @@ function checkSdCardPullups(graph: SemanticGraph, findings: ReviewFinding[]) {
         nets: Array.from(activeNets),
         evidence: `参考乐鑫 ESP32-P4 (51kΩ)、ST STM32H747I (P10 47kΩ+EMIF06)、TI BeagleBone (P20 47kΩ+33Ω) 与 Radxa ROCK 5B (P26 10kΩ+22Ω) 规范，SD/TF 卡的 CMD 与 DAT0~DAT3 线均需上拉电阻至 SDIO 电源域，当前未检测到任何上拉电阻，极易导致读卡初始化/挂载失败。`,
         recommendation: `为 ${comp.designator} 的 ${Array.from(activeNets).join('、')} 各补接一颗 10kΩ~47kΩ 上拉电阻至对应 3.3V/1.8V SDIO 供电轨，并建议紧贴卡座加低容 ESD。`,
-        autoFixable: false
+        autoFixable: true,
+        suggestedPatch: {
+          action: 'ADD_PULLUP_RESISTOR',
+          params: { nets: Array.from(activeNets), powerNet: '3V3', resistanceOhms: 47000, lcscId: 'C25819' }
+        }
       });
     }
   }
@@ -940,7 +948,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '0.7.0',
+    version: '0.9.0',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {

@@ -123,7 +123,13 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
       nets: [],
       evidence: `部分立创标准库射频模组/IC 默认将“值”填为频段或品类（如 2.4GHz）且名称绑定为 ={值}，导致原理图图面看不出实际芯片型号，严重影响评审与 BOM 核对。`,
       recommendation: `建议将 ${genericIcValues.map((x) => x.designator).join(', ')} 的图面显示名称修改为真实型号（如 ${genericIcValues.map((x) => x.partName).join(', ')}）或绑定为 ={制造商编号}。`,
-      autoFixable: false,
+      autoFixable: true,
+      suggestedPatch: {
+        action: 'FIX_IC_DISPLAY_NAME',
+        params: {
+          items: genericIcValues.map((x) => ({ designator: x.designator, fromValue: x.value, targetName: x.partName }))
+        }
+      },
       sourceEngine: 'deterministic'
     });
   }

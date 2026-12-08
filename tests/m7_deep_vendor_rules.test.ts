@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { parseProtel2Netlist } from '../src/eda/netlist.js';
 import { buildSemanticGraph } from '../src/graph/semantic-graph.js';
 import { runFullAuditWithStyle } from '../src/rules/engine.js';
+import { buildPatchPlan } from '../src/fix/patch-planner.js';
+import { renderHtmlReport } from '../src/report/html.js';
 import {
   SCHEMATIC_DESIGN_METHODOLOGY,
   VENDOR_REFERENCE_STANDARDS,
@@ -374,7 +376,71 @@ U2-1 ESP32-GND Power
 `;
   const genericReport = auditNetlist(genericValNetlist);
   assert.ok(
-    genericReport.findings.some((f) => f.ruleId === 'STYLE-IC-GENERIC-DISPLAY-NAME'),
-    'Expected STYLE-IC-GENERIC-DISPLAY-NAME when IC value displays 2.4GHz instead of part number'
+    genericReport.findings.some((f) => f.ruleId === 'STYLE-IC-GENERIC-DISPLAY-NAME' && f.autoFixable),
+    'Expected autoFixable STYLE-IC-GENERIC-DISPLAY-NAME when IC value displays 2.4GHz instead of part number'
   );
+
+  const renamePlan = buildPatchPlan(genericReport);
+  assert.ok(
+    renamePlan.plannedOperations.some((op) => op.action === 'FIX_IC_DISPLAY_NAME' && op.params.targetName === 'ESP32-S3-WROOM-1-N16R8'),
+    'Patch planner should emit FIX_IC_DISPLAY_NAME for generic 2.4GHz IC display name'
+  );
+});
+
+test('v0.9.0: Patch planner auto-fixes STM32 VCAP & MicroSD pull-ups, and HTML report includes 8-vendor badges & interactive filters', () => {
+  const case5Netlist = `
+[
+U2
+LQFP-100
+STM32H747
+STM32H747XIH6
+]
+[
+J1
+TF-01A
+MICROSD_SLOT
+MICROSD_SLOT
+]
+[
+C1
+0603
+100nF 16V
+100nF
+]
+(
+3V3
+U2-1 STM32-VDD Power
+J1-4 SD-VDD Power
+C1-1 C-1 Passive
+)
+(
+VCAP1_NET
+U2-2 STM32-VCAP1 Power
+)
+(
+SD_CMD
+J1-3 SD-CMD Bidirectional
+U2-10 STM32-SDIO_CMD Bidirectional
+)
+(
+GND
+U2-3 STM32-VSS Power
+J1-6 SD-VSS Power
+C1-2 C-2 Passive
+)
+`;
+  const report = auditNetlist(case5Netlist);
+  const plan = buildPatchPlan(report);
+  assert.ok(
+    plan.plannedOperations.some((op) => op.ruleId === 'MCU-STM32-VCAP-MISSING' && op.action === 'ADD_DECOUPLING_CAP' && op.params.lcscId === 'C49257'),
+    'Expected automatic 2.2uF (C49257) patch for missing STM32 VCAP cap'
+  );
+  assert.ok(
+    plan.plannedOperations.some((op) => op.ruleId === 'SD-CARD-PULLUP-MISSING' && op.action === 'ADD_PULLUP_RESISTOR' && op.params.netName === 'SD_CMD'),
+    'Expected automatic 47k pull-up patch for MicroSD SD_CMD'
+  );
+
+  const html = renderHtmlReport(report);
+  assert.ok(html.includes('vendor-strip') && html.includes('Google Coral') && html.includes('Nordic'), 'HTML report should render 8-vendor badge strip');
+  assert.ok(html.includes('filterFindings(') && html.includes('可自动修复'), 'HTML report should include interactive severity/fixable filter bar');
 });

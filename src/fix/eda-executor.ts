@@ -431,6 +431,18 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
             }
 
             journal.appliedOpIds.push(op.opId);
+          } else if (op.action === 'FIX_IC_DISPLAY_NAME') {
+            const targetDes = String(op.params.designator || '');
+            const targetName = String(op.params.targetName || '');
+            const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+            const matchComp = allComps.find((c) => (c.getState_Designator ? c.getState_Designator() : '') === targetDes);
+            if (matchComp && targetName) {
+              const prevName = matchComp.getState_Name ? matchComp.getState_Name() : '';
+              journal.renamedComponents = journal.renamedComponents || [];
+              journal.renamedComponents.push({ designator: targetDes, prevName });
+              await eda.sch_PrimitiveComponent.modify(matchComp, { name: targetName });
+              journal.appliedOpIds.push(op.opId);
+            }
           }
         }
 
@@ -493,6 +505,15 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
       }
       for (const id of (journal.createdComponentIds || []).slice().reverse()) {
         try { await eda.sch_SourcePrimitiveComponent.remove({ ...identity, primitiveId: id }); } catch (e) {}
+      }
+      for (const rn of (journal.renamedComponents || []).slice().reverse()) {
+        try {
+          const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+          const matchComp = allComps.find((c) => (c.getState_Designator ? c.getState_Designator() : '') === rn.designator);
+          if (matchComp && rn.prevName) {
+            await eda.sch_PrimitiveComponent.modify(matchComp, { name: rn.prevName });
+          }
+        } catch (e) {}
       }
       for (const orig of (journal.removedComponents || []).slice().reverse()) {
         if (!orig.libraryUuid || !orig.name) continue;

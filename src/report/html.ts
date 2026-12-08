@@ -47,7 +47,7 @@ export function renderHtmlReport(report: AuditReport): string {
           .map((f) => {
             const st = sevColors[f.severity] || sevColors.info;
             const engineTag = f.sourceEngine === 'llm' ? '🤖 跨手册 LLM 推理' : '⚙️ 确定性规则引擎';
-            return `<div class="finding" style="background:${st.bg};border-left:4px solid ${st.border};">
+            return `<div class="finding" data-sev="${esc(f.severity)}" data-fix="${f.autoFixable ? '1' : '0'}" style="background:${st.bg};border-left:4px solid ${st.border};">
               <div class="finding-head">
                 <span class="badge" style="background:${st.badge};">${st.label}</span>
                 <code class="rule-id">${esc(f.ruleId)}</code>
@@ -121,6 +121,11 @@ export function renderHtmlReport(report: AuditReport): string {
   .finding p { margin: 6px 0; font-size: 13px; color: #cbd5e1; }
   .patch-pre { background: #0f172a; border: 1px solid #1e293b; border-radius: 6px; padding: 8px 10px; font-size: 12px; color: #6ee7b7; overflow-x: auto; margin: 8px 0 0; }
   .empty-ok { background: #052e16; border: 1px solid #16a34a; color: #86efac; padding: 16px; border-radius: 8px; font-weight: 600; }
+  .vendor-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; align-items: center; font-size: 12px; color: #94a3b8; }
+  .vendor-badge { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; padding: 2px 8px; border-radius: 999px; font-size: 11px; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .filter-btn { background: #111827; border: 1px solid #334155; color: #cbd5e1; padding: 5px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+  .filter-btn.active { background: #1d4ed8; border-color: #3b82f6; color: #fff; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -138,6 +143,18 @@ export function renderHtmlReport(report: AuditReport): string {
       <div class="stat"><div class="label">大厂规范可读性评分</div><div class="val" style="color:#38bdf8;">${report.summary.readabilityScore ?? 100} / 100</div></div>
       <div class="stat crit"><div class="label">严重缺陷 (Critical+Error)</div><div class="val">${report.summary.critical + report.summary.error}</div></div>
       <div class="stat fix"><div class="label">支持自动补丁修复</div><div class="val">${report.summary.autoFixableCount}</div></div>
+    </div>
+
+    <div class="vendor-strip">
+      <span>跨 8 大厂参考规范引擎：</span>
+      <span class="vendor-badge">NVIDIA</span>
+      <span class="vendor-badge">Espressif</span>
+      <span class="vendor-badge">Nordic</span>
+      <span class="vendor-badge">Raspberry Pi</span>
+      <span class="vendor-badge">Radxa</span>
+      <span class="vendor-badge">TI</span>
+      <span class="vendor-badge">ST</span>
+      <span class="vendor-badge">Google Coral</span>
     </div>
 
     ${llmBanner}
@@ -165,8 +182,31 @@ export function renderHtmlReport(report: AuditReport): string {
     <div class="slices">${slicesHtml}</div>
 
     <h2>五、深度审查发现明细（共 ${report.summary.findingsTotal} 项）</h2>
-    ${findingsHtml}
+    ${
+      report.findings.length > 0
+        ? `<div class="filter-bar">
+            <button class="filter-btn active" onclick="filterFindings('all', this)">全部 (${report.summary.findingsTotal})</button>
+            <button class="filter-btn" onclick="filterFindings('critical', this)">🔴 Critical (${report.summary.critical})</button>
+            <button class="filter-btn" onclick="filterFindings('error', this)">🟠 Error (${report.summary.error})</button>
+            <button class="filter-btn" onclick="filterFindings('warning', this)">🟡 Warning (${report.summary.warning})</button>
+            <button class="filter-btn" onclick="filterFindings('fixable', this)">🔧 可自动修复 (${report.summary.autoFixableCount})</button>
+          </div>`
+        : ''
+    }
+    <div id="findings-list">${findingsHtml}</div>
   </div>
+  <script>
+    function filterFindings(mode, btn) {
+      document.querySelectorAll('.filter-btn').forEach(function (b) { b.classList.remove('active'); });
+      if (btn) btn.classList.add('active');
+      document.querySelectorAll('#findings-list .finding').forEach(function (el) {
+        var sev = el.getAttribute('data-sev');
+        var fix = el.getAttribute('data-fix');
+        var show = mode === 'all' || (mode === 'fixable' ? fix === '1' : sev === mode);
+        el.style.display = show ? '' : 'none';
+      });
+    }
+  </script>
 </body>
 </html>`;
 }
