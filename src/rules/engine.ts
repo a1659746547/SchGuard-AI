@@ -921,6 +921,32 @@ function checkMissingMetadata(graph: SemanticGraph, findings: ReviewFinding[]) {
   });
 }
 
+function checkUsbSeriesResistors(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const usbNetRegex = /^(USB_?D[PNM]|USB_?D[+-]|USBD[PN]|D[+-]_?USB)/i;
+  for (const [netName, net] of Object.entries(graph.nets)) {
+    if (!usbNetRegex.test(netName)) continue;
+    for (const pin of net.pins) {
+      const comp = graph.components[pin.designator];
+      if (!comp || comp.category !== 'resistor') continue;
+      const ohms = comp.parsedValueOhms;
+      if (ohms !== undefined && ohms > 68) {
+        findings.push({
+          id: `USB-SERIES-R-HIGH-${comp.designator}`,
+          ruleId: 'USB-SERIES-RESISTOR-OUT-OF-RANGE',
+          domain: 'usbc_power_interface',
+          severity: 'critical',
+          title: `USB 差分线串联电阻 ${comp.designator} 阻值过大 (${comp.value} / ${ohms}Ω，标准应为 22Ω~33Ω)`,
+          designators: [comp.designator],
+          nets: [netName],
+          evidence: `电阻 ${comp.designator} (${comp.partName}, ${comp.value}) 串联在 USB 数据网络 ${netName} 上，实测阻值 ${ohms}Ω 远超 USB Full-Speed 串联匹配标准值 (22Ω~33Ω，常见误选原因为把 4 位编码 2700=270Ω 误当作 27Ω)。实板将导致 USB 信号严重衰减、枚举失败。`,
+          recommendation: `请将 ${comp.designator} 替换为 22Ω 或 27Ω 贴片电阻（注意 27Ω 编码为 27R0/270J，而非 2700）。`,
+          autoFixable: false
+        });
+      }
+    }
+  }
+}
+
 function checkTransistorPinShort(graph: SemanticGraph, findings: ReviewFinding[]) {
   const transistorRegex =
     /\b(AO340\d|SI230\d|2N7002|BSS138|DMG230\d|IRLML\d+|S8050|S8550|MMBT390[46]|SS8050|SS8550|MOSFET|PMOS|NMOS)\b/i;
@@ -987,6 +1013,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkUsbcCcPulldown(graph, findings);
   checkMultiPowerInputBackfeed(graph, findings);
   checkUsbDataEsdProtection(graph, findings);
+  checkUsbSeriesResistors(graph, findings);
   checkIcSupplyCompatibility(graph, findings);
   checkCapacitorVoltageMargin(graph, findings);
   checkPartCategoryMismatch(graph, findings);
@@ -1016,7 +1043,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '1.0.2',
+    version: '1.0.3',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {

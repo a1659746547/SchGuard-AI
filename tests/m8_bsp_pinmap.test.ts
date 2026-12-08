@@ -326,3 +326,42 @@ Q1-1 AO3401A-G Passive
     'Expected no MOSFET-DS-SHORTED when D and S are on separate nets'
   );
 });
+
+test('v1.0.3: USB-SERIES-RESISTOR-OUT-OF-RANGE catches 270ohm resistor on USB_DP and passes 27ohm', () => {
+  const badNetlist = `
+[
+R9
+R0603
+270Ω
+0603WAF2700T5E
+]
+(
+USB_DP
+R9-2 0603WAF2700T5E-2 Passive
+)
+`;
+  const badReport = runFullAuditWithStyle(buildSemanticGraph(parseProtel2Netlist(badNetlist), 'usb_270'), 'usb_270');
+  assert.ok(
+    badReport.findings.some((f) => f.ruleId === 'USB-SERIES-RESISTOR-OUT-OF-RANGE' && f.severity === 'critical'),
+    'Expected USB-SERIES-RESISTOR-OUT-OF-RANGE critical finding for 270ohm resistor on USB_DP'
+  );
+
+  const goodNetlist = `
+[
+R9
+R0603
+27Ω
+0603WAF270JT5E
+]
+(
+USB_DP
+R9-2 0603WAF270JT5E-2 Passive
+)
+`;
+  const goodReport = runFullAuditWithStyle(buildSemanticGraph(parseProtel2Netlist(goodNetlist), 'usb_27'), 'usb_27');
+  assert.equal(
+    goodReport.findings.some((f) => f.ruleId === 'USB-SERIES-RESISTOR-OUT-OF-RANGE'),
+    false,
+    'Expected no USB-SERIES-RESISTOR-OUT-OF-RANGE for 27ohm resistor'
+  );
+});
