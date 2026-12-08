@@ -921,6 +921,66 @@ function checkMissingMetadata(graph: SemanticGraph, findings: ReviewFinding[]) {
   });
 }
 
+function checkTransistorPinShort(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const transistorRegex =
+    /\b(AO340\d|SI230\d|2N7002|BSS138|DMG230\d|IRLML\d+|S8050|S8550|MMBT390[46]|SS8050|SS8550|MOSFET|PMOS|NMOS)\b/i;
+
+  for (const comp of Object.values(graph.components)) {
+    const text = `${comp.partName} ${comp.value} ${comp.footprint}`;
+    const isTransistor =
+      comp.category === 'mosfet' || /^Q\d+$/i.test(comp.designator) || transistorRegex.test(text);
+    if (!isTransistor) continue;
+
+    const drainNets = new Set<string>();
+    const sourceNets = new Set<string>();
+    const gateNets = new Set<string>();
+
+    for (const [netName, net] of Object.entries(graph.nets)) {
+      for (const p of net.pins) {
+        if (p.designator !== comp.designator) continue;
+        const pn = p.pinName.toUpperCase();
+        if (/^(D|DRAIN|C|COLLECTOR)$/i.test(pn)) drainNets.add(netName);
+        else if (/^(S|SOURCE|E|EMITTER)$/i.test(pn)) sourceNets.add(netName);
+        else if (/^(G|GATE|B|BASE)$/i.test(pn)) gateNets.add(netName);
+      }
+    }
+
+    for (const dNet of drainNets) {
+      if (sourceNets.has(dNet)) {
+        findings.push({
+          id: `MOSFET-DS-SHORTED-${comp.designator}`,
+          ruleId: 'MOSFET-DS-SHORTED',
+          domain: 'part_selection_polarity',
+          severity: 'critical',
+          title: `${comp.designator} (${comp.partName || comp.value}) 漏极(D)/集电极(C)与源极(S)/发射极(E)短接在同一网络 ${dNet}`,
+          designators: [comp.designator],
+          nets: [dNet],
+          evidence: `网表显示 ${comp.designator} 的 D/C 引脚与 S/E 引脚同时连接在网络 ${dNet}（常见原因为旋转器件后未按实测引脚坐标布线，导致导线穿芯将两脚短接），将导致开关失效或电源切换路径彻底断开。`,
+          recommendation: `请断开 ${comp.designator} 的穿芯短接线，确认 D(漏极) 与 S(源极) 分别连接至正确的上游电源与下游输出网络（如 P-MOS 电源切换应为 D=VBAT、S=VSYS、G=VBUS+下拉）。`,
+          autoFixable: false
+        });
+      }
+    }
+
+    for (const gNet of gateNets) {
+      if (sourceNets.has(gNet)) {
+        findings.push({
+          id: `MOSFET-GS-SHORTED-${comp.designator}`,
+          ruleId: 'MOSFET-GS-SHORTED',
+          domain: 'part_selection_polarity',
+          severity: 'error',
+          title: `${comp.designator} (${comp.partName || comp.value}) 栅极(G)/基极(B)与源极(S)/发射极(E)短接在 ${gNet}`,
+          designators: [comp.designator],
+          nets: [gNet],
+          evidence: `网表显示 ${comp.designator} 的控制端 (G/B) 与参考端 (S/E) 处于同一网络 ${gNet}（Vgs=0V / Vbe=0V），晶体管将被永久关断无法导通。`,
+          recommendation: `请核对 ${comp.designator} 的引脚编号与布线，将控制信号正确连接至 G/B 脚。`,
+          autoFixable: false
+        });
+      }
+    }
+  }
+}
+
 export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string): AuditReport {
   const findings: ReviewFinding[] = [];
 
@@ -931,6 +991,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkCapacitorVoltageMargin(graph, findings);
   checkPartCategoryMismatch(graph, findings);
   checkLedPolarity(graph, findings);
+  checkTransistorPinShort(graph, findings);
   checkI2cPullups(graph, findings);
   checkUartCrossover(graph, findings);
   checkCrossVoltageDomainSignals(graph, findings);
@@ -955,7 +1016,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '1.0.1',
+    version: '1.0.2',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {

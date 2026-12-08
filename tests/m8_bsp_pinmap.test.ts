@@ -272,3 +272,57 @@ test('v1.0.1: mergeNativeDrcViolations promotes MISSFOOTPRINT/MISSDEVICE to crit
   assert.ok(merged.findings.some((f) => f.ruleId === 'EDA-DRC-ATTRMATCHCODE' && f.severity === 'warning'));
   assert.ok((merged.summary.readabilityScore ?? 100) <= (base.summary.readabilityScore ?? 100) - 22);
 });
+
+test('v1.0.2: MOSFET-DS-SHORTED catches AO3401A D-S shorted on VBAT_3V7 and passes when D/S are separate', () => {
+  const shortedNetlist = `
+[
+Q1
+SOT-23
+AO3401A
+AO3401A
+]
+(
+VBAT_3V7
+Q1-3 AO3401A-D Passive
+Q1-2 AO3401A-S Passive
+)
+(
+VBUS_5V
+Q1-1 AO3401A-G Passive
+)
+`;
+  const shortedGraph = buildSemanticGraph(parseProtel2Netlist(shortedNetlist), 'q1_shorted');
+  const shortedReport = runFullAuditWithStyle(shortedGraph, 'q1_shorted');
+  assert.ok(
+    shortedReport.findings.some((f) => f.ruleId === 'MOSFET-DS-SHORTED' && f.severity === 'critical'),
+    'Expected MOSFET-DS-SHORTED critical finding when Q1 D and S share VBAT_3V7'
+  );
+
+  const okNetlist = `
+[
+Q1
+SOT-23
+AO3401A
+AO3401A
+]
+(
+VBAT_3V7
+Q1-3 AO3401A-D Passive
+)
+(
+V_SYS
+Q1-2 AO3401A-S Passive
+)
+(
+VBUS_5V
+Q1-1 AO3401A-G Passive
+)
+`;
+  const okGraph = buildSemanticGraph(parseProtel2Netlist(okNetlist), 'q1_ok');
+  const okReport = runFullAuditWithStyle(okGraph, 'q1_ok');
+  assert.equal(
+    okReport.findings.some((f) => f.ruleId === 'MOSFET-DS-SHORTED'),
+    false,
+    'Expected no MOSFET-DS-SHORTED when D and S are on separate nets'
+  );
+});
