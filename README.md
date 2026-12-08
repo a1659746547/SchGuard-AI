@@ -61,26 +61,39 @@ node dist/src/cli.js doctor
 # 2. 列出当前已打开的嘉立创 EDA 会话窗口
 node dist/src/cli.js sessions
 
-# 3. 提取指定会话（或离线 Protel2 网表）的语义图、电源树与子电路切片
+# 3. 提取指定会话、离线 .eprj3 工程或 Protel2 网表的语义图、多级电源树与子电路切片
 node dist/src/cli.js inspect --session <session-id>
-node dist/src/cli.js inspect --netlist tests/fixtures/sample1_buggy_555.net
+node dist/src/cli.js inspect --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3
+node dist/src/cli.js inspect --netlist examples/case1_usbc_555/board.net
 
 # 4. 运行深度电气审图并输出 Markdown / HTML / JSON 报告（支持接入 10 家全球模型厂商）
-node dist/src/cli.js audit --netlist tests/fixtures/sample1_buggy_555.net --format markdown
-node dist/src/cli.js audit --netlist tests/fixtures/sample2_mcu_multirail.net --provider mock --format html --out reports/sample2.html
+node dist/src/cli.js audit --netlist examples/case1_usbc_555/board.net --format markdown
+node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --provider mock --format html --out reports/case2.html
+node dist/src/cli.js audit --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3 --format markdown
 
 # 5. 查看支持的 10 家全球大模型厂商配置状态，一键跑多模型横向评测榜单
 node dist/src/cli.js providers
 node dist/src/cli.js benchmark --providers mock --out reports/benchmark.md
 
 # 6. 事务化自动修复闭环（支持 Dry-Run 预览、真机写回、模拟冲突自动回滚与前后 PNG 导出）
-node dist/src/cli.js fix --netlist tests/fixtures/sample1_buggy_555.net --dry-run
+node dist/src/cli.js fix --netlist examples/case1_usbc_555/board.net --dry-run
+node dist/src/cli.js fix --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3 --dry-run
 node dist/src/cli.js fix --session <session-id> --apply --export-png
 node dist/src/cli.js fix --session <session-id> --apply --simulate-conflict
 
-# 7. 一键真机端到端演示（自动新开独立窗口埋坑建板 → 检出 4 项致命坑 → 验证回滚 → 自动修图归零并关闭窗口）
+# 7. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 类致命坑含 NE555→TLC555 → 验证回滚 → 自动修图归零）
 node scripts/e2e-live-demo.mjs
 ```
+
+---
+
+## 三组可运行测试案例与预期结果（`examples/`）
+
+| 测试案例 | 场景类型 | 一键运行命令 | 预期结果 |
+| --- | --- | --- | --- |
+| **[案例 1](./examples/case1_usbc_555/README.md)**<br>Type-C 锂电 555 呼吸灯板 | 正常 · 电源与接口排雷 | `node dist/src/cli.js audit --netlist examples/case1_usbc_555/board.net` | 自动推导 `VBUS_5V → TP4056 → VBAT → SW1 → VCC` 多级电源树；精准检出 5 类（6 条）Critical 缺陷（缺 CC1/CC2 5.1kΩ、3.7V 驱 NE555 欠压、4V 电容过压、F0805 保险丝误当电容、LED1 反接）并全部生成自动补丁 |
+| **[案例 2](./examples/case2_mcu_multirail/README.md)**<br>多压域 STM32+FUSB302 综合板 | 正常 · 复杂多压域 MCU | `node dist/src/cli.js audit --netlist examples/case2_mcu_multirail/board.net --provider mock --format html --out reports/case2.html` | 自动推导 `VBUS_5V → AMS1117-3.3 → 3V3`；检出 5V/3.3V 跨压域直连、I2C 缺上拉、UART TX-to-TX/RX-to-RX 冲突、STM32 缺去耦电容及跨手册 LLM 补充的 `BOOT0` 提醒 |
+| **[案例 3](./examples/case3_abnormal_eprj3/README.md)**<br>残缺 `.eprj3` 工程与空图边界 | 异常 · 鲁棒性与降级 | `node dist/src/cli.js audit --eprj3 examples/case3_abnormal_eprj3/broken_board.eprj3` | 无需启动 EDA 离线直读 `.eprj3`/`.esch2`；检出悬空 `CC2` 与错阻值 `10kΩ` 的 `R1`（规划原地换 `5.1kΩ`），对无耐压私有符号 `C99` 保守降级提示 `DATA-MISSING-METADATA`；空工程返回 0 报错 |
 
 ---
 

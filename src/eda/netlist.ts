@@ -42,13 +42,19 @@ export function parseCapacitanceFarads(text: string): number | undefined {
 }
 
 export function parseVoltageRatingV(text: string): number | undefined {
-  // Explicit voltage like 4V, 6.3V, 10V, 16V, 25V, 50V, 100V
-  const m = text.match(/\b(\d+(?:\.\d+)?)\s*V(?:DC)?\b/i);
+  // 1. Explicit standalone voltage like "4V", "6.3V", "10V", "16V", "25V", "50VDC", "16V/0805"
+  const m = text.match(/(?:^|[\s,;/(_-])(\d+(?:\.\d+)?)\s*V(?:DC)?(?=$|[\s,;/)\-_])/i);
   if (m) {
     const v = parseFloat(m[1]);
     if (v >= 1 && v <= 1000) return v;
   }
-  // Samsung CL21A106KAYNNNE / Murata GRM style voltage letter heuristics if explicitly present
+  // 2. Compact capacitor rating glued right after capacitance unit, e.g. "47uF25V-0805", "10uF16V", "100nF50V"
+  const compact = text.match(/(?:pF|nF|uF|µF|μF|mF)(\d+(?:\.\d+)?)\s*V(?:DC)?/i);
+  if (compact) {
+    const v = parseFloat(compact[1]);
+    if (v >= 1 && v <= 1000) return v;
+  }
+  // 3. Samsung CL / Murata GRM style voltage letter heuristics
   if (/CL\d{2}[A-Z]\d{3}[A-Z]P/i.test(text)) return 10;
   if (/CL\d{2}[A-Z]\d{3}[A-Z]Q/i.test(text)) return 6.3;
   if (/CL\d{2}[A-Z]\d{3}[A-Z]O/i.test(text)) return 16;

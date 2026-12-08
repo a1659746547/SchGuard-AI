@@ -1,0 +1,25 @@
+{"type":"COMPONENT","id":"comp_usb1","x":200,"y":400,"attrs":{"Designator":"USB1","DeviceName":"{\"name\":\"TYPE-C-31-M-12\"}","FootprintName":"{\"name\":\"USB-C_SMD-TYPE-C-31-M-12_1\"}","Supplier Part":"C165948"}}
+{"type":"PIN","parentId":"comp_usb1","pinNumber":"A5","pinName":"CC1","pinType":"Passive","x":160,"y":410}
+{"type":"PIN","parentId":"comp_usb1","pinNumber":"B5","pinName":"CC2","pinType":"Passive","x":160,"y":390}
+{"type":"PIN","parentId":"comp_usb1","pinNumber":"A4B9","pinName":"VBUS","pinType":"Passive","x":160,"y":430}
+{"type":"PIN","parentId":"comp_usb1","pinNumber":"A1B12","pinName":"GND","pinType":"Passive","x":160,"y":370}
+{"type":"COMPONENT","id":"comp_r1","x":320,"y":360,"attrs":{"Designator":"R1","DeviceName":"{\"name\":\"0805W8F1002T5E\"}","FootprintName":"{\"name\":\"R0805\"}","Value":"10kΩ"}}
+{"type":"PIN","parentId":"comp_r1","pinNumber":"2","pinName":"2","pinType":"Passive","x":320,"y":380}
+{"type":"PIN","parentId":"comp_r1","pinNumber":"1","pinName":"1","pinType":"Passive","x":320,"y":340}
+{"type":"COMPONENT","id":"comp_c99","x":460,"y":400,"attrs":{"Designator":"C99","DeviceName":"{\"name\":\"PrivateCustomCap\"}","FootprintName":"{\"name\":\"C0603\"}","Value":"100nF"}}
+{"type":"PIN","parentId":"comp_c99","pinNumber":"2","pinName":"2","pinType":"Passive","x":460,"y":420}
+{"type":"PIN","parentId":"comp_c99","pinNumber":"1","pinName":"1","pinType":"Passive","x":460,"y":380}
+{"type":"LINE","startX":160,"startY":410,"endX":120,"endY":410}
+{"type":"NET_LABEL","net":"CC1","x":120,"y":410}
+{"type":"LINE","startX":320,"startY":380,"endX":320,"endY":400}
+{"type":"NET_LABEL","net":"CC1","x":320,"y":400}
+{"type":"LINE","startX":320,"startY":340,"endX":320,"endY":320}
+{"type":"NET_LABEL","net":"GND","x":320,"y":320}
+{"type":"LINE","startX":160,"startY":430,"endX":120,"endY":430}
+{"type":"NET_LABEL","net":"VBUS_5V","x":120,"y":430}
+{"type":"LINE","startX":160,"startY":370,"endX":120,"endY":370}
+{"type":"NET_LABEL","net":"GND","x":120,"y":370}
+{"type":"LINE","startX":460,"startY":420,"endX":460,"endY":440}
+{"type":"NET_LABEL","net":"VBUS_5V","x":460,"y":440}
+{"type":"LINE","startX":460,"startY":380,"endX":460,"endY":360}
+{"type":"NET_LABEL","net":"GND","x":460,"y":360}

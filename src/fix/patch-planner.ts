@@ -110,6 +110,29 @@ export function buildPatchPlan(report: AuditReport): PatchPlan {
     }
 
     if (f.ruleId === 'USBC-CC-MISSING' || f.ruleId === 'USBC-CC-INVALID-PULLDOWN') {
+      // If an existing wrong-value pulldown resistor was found, replace it in place instead of duplicating wires
+      if (f.suggestedPatch?.action === 'REPLACE_COMPONENT' && f.suggestedPatch.params?.designator) {
+        const targetDes = String(f.suggestedPatch.params.designator);
+        const dedup = `REPLACE:${targetDes}`;
+        if (seenKey.has(dedup)) continue;
+        seenKey.add(dedup);
+        plannedOperations.push({
+          opId: `OP-${opIndex++}`,
+          findingId: f.id,
+          ruleId: f.ruleId,
+          action: 'REPLACE_COMPONENT',
+          description: `将错阻值 CC 下拉电阻 ${targetDes} 原地替换为 5.1kΩ (C27834)`,
+          targetDesignators: [targetDes],
+          targetNets: f.nets,
+          params: {
+            designator: targetDes,
+            targetLcscId: String(f.suggestedPatch.params.targetLcscId || 'C27834'),
+            targetName: String(f.suggestedPatch.params.targetName || '0805W8F5101T5E (5.1kΩ)')
+          }
+        });
+        continue;
+      }
+
       const usbDes = f.designators[0] || 'USB1';
       const pinName = String(f.suggestedPatch?.params?.pinName || f.nets[0] || 'CC1');
       const dedup = `PULLDOWN:${usbDes}:${pinName}`;

@@ -7,6 +7,7 @@ import {
   runMultiModelBenchmark
 } from './benchmark/runner.js';
 import { EdaBridge } from './eda/bridge.js';
+import { parseEprj3Offline } from './eda/eprj3.js';
 import { parseProtel2Netlist } from './eda/netlist.js';
 import { EdaSessionFixDriver } from './fix/eda-executor.js';
 import { buildPatchPlan } from './fix/patch-planner.js';
@@ -49,17 +50,24 @@ Usage:
   schguard doctor                                检查本机嘉立创 EDA CLI 与桥接状态
   schguard sessions                              列出当前运行中的嘉立创 EDA 会话
   schguard providers                             列出支持的 10 家全球模型厂商及环境变量配置状态
-  schguard inspect --session <id> | --netlist <file.net>
-  schguard audit   --session <id> | --netlist <file.net>
+  schguard inspect --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
+  schguard audit   --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
                    [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
                    [--format markdown|html|json] [--out <file>]
   schguard fix     --session <id> [--dry-run | --apply] [--simulate-conflict] [--export-png] [--out <result.json>]
-  schguard fix     --netlist <file.net> --dry-run [--out <plan.json>]
+  schguard fix     --netlist <file.net> | --eprj3 <dir_or_esch2> --dry-run [--out <plan.json>]
   schguard benchmark [--providers all|mock|deepseek,qwen,...] [--model <name>] [--out <report.md>]
 `);
 }
 
 async function loadGraphFromFlags(flags: Record<string, string>) {
+  if (flags.eprj3) {
+    const absPath = path.resolve(flags.eprj3);
+    const parsed = parseEprj3Offline(absPath);
+    const graph = buildSemanticGraph(parsed.netlist, parsed.projectName);
+    return { graph, source: `eprj3:${absPath} (${parsed.sheetFiles.length} sheets)` };
+  }
+
   if (flags.netlist) {
     const absPath = path.resolve(flags.netlist);
     if (!fs.existsSync(absPath)) {
@@ -82,7 +90,7 @@ async function loadGraphFromFlags(flags: Record<string, string>) {
     return { graph, source: `session:${flags.session} (${snap.projectName})` };
   }
 
-  throw new Error('请提供 --session <session-id> 或 --netlist <file.net>');
+  throw new Error('请提供 --session <session-id>、--eprj3 <path> 或 --netlist <file.net>');
 }
 
 async function main() {
@@ -167,11 +175,11 @@ async function main() {
     const applyMode = flags.apply === 'true';
     const dryRun = !applyMode || flags['dry-run'] === 'true';
 
-    if (flags.netlist && applyMode) {
-      throw new Error('离线网表模式仅支持 --dry-run 预览 Patch Plan；真实写回请使用 --session <session-id> --apply');
+    if ((flags.netlist || flags.eprj3) && applyMode) {
+      throw new Error('离线网表 / 离线 .eprj3 模式仅支持 --dry-run 预览 Patch Plan；真实写回请使用 --session <session-id> --apply');
     }
 
-    if (flags.netlist) {
+    if (flags.netlist || flags.eprj3) {
       const text = JSON.stringify(plan, null, 2);
       if (flags.out) {
         const outPath = path.resolve(flags.out);

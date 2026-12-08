@@ -36,6 +36,13 @@ const IC_VOLTAGE_SPECS: IcVoltageSpec[] = [
     replacementHint: '请通过 3.3V LDO/DC-DC 供电，切勿直接接入 5V 电源轨'
   },
   {
+    pattern: /\bAMS1117[-_]?3\.?3/i,
+    label: 'AMS1117-3.3 线性稳压器 (压差 1.1~1.3V)',
+    minV: 4.5,
+    maxV: 15.0,
+    replacementHint: '单节锂电 (3.0~4.2V) 降 3.3V 请替换为低压差 LDO（如 ME6211C33 / RT9013-33，压差 <0.25V）'
+  },
+  {
     pattern: /\bESP32/i,
     label: 'ESP32 SoC',
     minV: 3.0,
@@ -118,6 +125,7 @@ function checkUsbcCcPulldown(graph: SemanticGraph, findings: ReviewFinding[]) {
       const net = graph.nets[cc.netName];
       if (!net) continue;
       let validPulldown = false;
+      let wrongResistorDes: string | undefined;
       for (const peer of net.pins) {
         if (peer.designator === usb.designator) continue;
         const comp = graph.components[peer.designator];
@@ -127,6 +135,8 @@ function checkUsbcCcPulldown(graph: SemanticGraph, findings: ReviewFinding[]) {
         if (goesToGnd && comp.resistanceOhms !== undefined && comp.resistanceOhms >= 4300 && comp.resistanceOhms <= 5900) {
           validPulldown = true;
           break;
+        } else if (goesToGnd) {
+          wrongResistorDes = comp.designator;
         }
       }
       if (!validPulldown) {
@@ -135,16 +145,27 @@ function checkUsbcCcPulldown(graph: SemanticGraph, findings: ReviewFinding[]) {
           ruleId: 'USBC-CC-INVALID-PULLDOWN',
           domain: 'usbc_power_interface',
           severity: 'critical',
-          title: `Type-C ${usb.designator}.${cc.pinName} 未检测到合规 5.1kΩ 下拉至 GND`,
-          designators: [usb.designator],
+          title: wrongResistorDes
+            ? `Type-C ${usb.designator}.${cc.pinName} 下拉电阻 ${wrongResistorDes} 阻值不合规（需 5.1kΩ）`
+            : `Type-C ${usb.designator}.${cc.pinName} 未检测到合规 5.1kΩ 下拉至 GND`,
+          designators: wrongResistorDes ? [wrongResistorDes, usb.designator] : [usb.designator],
           nets: [cc.netName],
-          evidence: `网络 ${cc.netName} 未找到阻值在 5.1kΩ (±15%) 范围内且另一端接地的下拉电阻。`,
-          recommendation: `在网络 ${cc.netName} 与 GND 之间接入一颗 5.1kΩ (0805/0603, 1%) 下拉电阻。`,
+          evidence: wrongResistorDes
+            ? `网络 ${cc.netName} 上的下拉电阻 ${wrongResistorDes} 阻值不在 5.1kΩ (±15%) 规范范围内，USB-C 主机端可能无法识别为标准 Rd 受电设备。`
+            : `网络 ${cc.netName} 未找到阻值在 5.1kΩ (±15%) 范围内且另一端接地的下拉电阻。`,
+          recommendation: wrongResistorDes
+            ? `将 ${wrongResistorDes} 原地替换为 5.1kΩ (1%, 0805/0603, C27834) 电阻。`
+            : `在网络 ${cc.netName} 与 GND 之间接入一颗 5.1kΩ (0805/0603, 1%) 下拉电阻。`,
           autoFixable: true,
-          suggestedPatch: {
-            action: 'ADD_PULLDOWN_RESISTOR',
-            params: { designator: usb.designator, pinName: cc.pinName, resistanceOhms: 5100, lcscId: 'C27834' }
-          }
+          suggestedPatch: wrongResistorDes
+            ? {
+                action: 'REPLACE_COMPONENT',
+                params: { designator: wrongResistorDes, targetLcscId: 'C27834', targetName: '0805W8F5101T5E (5.1kΩ)' }
+              }
+            : {
+                action: 'ADD_PULLDOWN_RESISTOR',
+                params: { designator: usb.designator, pinName: cc.pinName, resistanceOhms: 5100, lcscId: 'C27834' }
+              }
         });
       }
     }

@@ -39,6 +39,13 @@ async function main() {
       let step = 'start';
       try {
       step = 'wait-init';
+      for (let w = 0; w < 20; w++) {
+        try {
+          const allP = await eda.dmt_Project.getAllProjectsUuid();
+          if (Array.isArray(allP)) break;
+        } catch (e) {}
+        await new Promise(r => setTimeout(r, 800));
+      }
       await new Promise(r => setTimeout(r, 1500));
       step = 'createProject';
       const ts = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
@@ -134,6 +141,22 @@ async function main() {
       await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[ledR.x, ledR.y], [ledR.x + 25, ledR.y], [ledR.x + 25, ledR.y - 20]] });
       await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: ledR.x + 25, y: ledR.y - 20, rotation: 0 });
 
+      // Plant Bug 5: 8-pin IC U2 (NE555DR, C46749, min 4.5V) powered directly by 3.7V lithium battery rail VBAT!
+      const u2 = await addDev('C46749', 'U2', 1120, 460, 0);
+      for (const p of u2.pins) {
+        const pn = String(p.pinNumber);
+        const dx = p.side === 'left' ? -30 : 30;
+        if (pn === '1') {
+          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [p.x + dx, p.y]] });
+          await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...id, net: 'GND', x: p.x + dx, y: p.y });
+        } else if (pn === '8' || pn === '4') {
+          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [p.x + dx, p.y]] });
+          await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...id, net: 'VBAT', x: p.x + dx, y: p.y });
+        } else {
+          await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: u2.pid, pinId: p.pinId, noConnect: true });
+        }
+      }
+
       await new Promise(r => setTimeout(r, 2000));
       try { await eda.sch_Document.save(); } catch (e) {}
       return { projUuid, schName: sch.name, pageName: page.name };
@@ -153,8 +176,8 @@ async function main() {
     console.log(
       `[E2E] Live Audit BEFORE fix -> components=${auditBefore.summary.componentCount}, nativeDrcCount=${snap.nativeDrcCount}, critical=${auditBefore.summary.critical}, rules=[${auditBefore.findings.map((f) => f.ruleId).join(', ')}]`
     );
-    if (auditBefore.summary.critical < 4) {
-      throw new Error(`Expected >= 4 planted critical bugs before fix, got ${auditBefore.summary.critical}`);
+    if (auditBefore.summary.critical < 5) {
+      throw new Error(`Expected >= 5 planted critical bugs before fix, got ${auditBefore.summary.critical}`);
     }
 
     const plan = buildPatchPlan(auditBefore);

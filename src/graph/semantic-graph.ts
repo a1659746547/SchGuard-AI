@@ -115,6 +115,41 @@ export function buildSemanticGraph(netlist: ParsedNetlist, projectName?: string)
     }
   }
 
+  // Step 2b: Link multi-stage power tree edges across Chargers (TP4056/BQ24) & Regulators/LDOs (AMS1117/ME6211/TPS/MP/SY)
+  for (const comp of Object.values(components)) {
+    if (comp.category !== 'ic') continue;
+    const text = `${comp.partName} ${comp.value}`.toUpperCase();
+    const isCharger = /\b(TP4056|TP4057|BQ24|IP5306|MCP73831)\b/.test(text);
+    const isRegulator = /\b(AMS1117|LM1117|ME6211|XC6206|RT9013|RT9193|HT7333|SY8089|MP1584|TPS54|TPS63|LM2596|XL4015|ETA3410)\b/.test(text);
+    if (!isCharger && !isRegulator) continue;
+
+    // Inspect pin names across nets to find input rail and output rail
+    let inRailName: string | undefined;
+    let outRailName: string | undefined;
+    for (const net of netlist.nets) {
+      if (groundNets.includes(net.name) || !railMap.has(net.name)) continue;
+      for (const p of net.pins) {
+        if (p.designator !== comp.designator) continue;
+        const pn = p.pinName.toUpperCase();
+        if (/^(VIN|IN|VCC|VBUS|PVIN|AVIN|SUPPLY)$/.test(pn)) {
+          inRailName = net.name;
+        } else if (/^(VOUT|OUT|BAT|VBAT|VO|SW|LX)$/.test(pn)) {
+          outRailName = net.name;
+        }
+      }
+    }
+
+    if (inRailName && outRailName && inRailName !== outRailName) {
+      const outRail = railMap.get(outRailName);
+      if (outRail) {
+        if (!outRail.upstreamRail) outRail.upstreamRail = inRailName;
+        if (!outRail.sourceComponents.includes(comp.designator)) {
+          outRail.sourceComponents.push(comp.designator);
+        }
+      }
+    }
+  }
+
   // Step 3: Map each component to its primary power rail voltage domain
   const componentVoltages: SemanticGraph['componentVoltages'] = {};
   for (const comp of Object.values(components)) {

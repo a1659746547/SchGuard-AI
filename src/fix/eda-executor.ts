@@ -119,10 +119,10 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
         appliedOpIds: []
       };
 
-      // Map current components by designator
+      // Map current components by designator and record occupied positions for collision-free placement
       const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
       const compByDes = {};
-      let maxY = 600;
+      const occupied = [];
       for (const c of allComps) {
         const des = c.getState_Designator ? c.getState_Designator() : (c.designator || '');
         const pid = c.getState_PrimitiveId ? c.getState_PrimitiveId() : c.primitiveId;
@@ -130,11 +130,31 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
         const y = c.getState_Y ? c.getState_Y() : c.y;
         const rotation = c.getState_Rotation ? c.getState_Rotation() : (c.rotation || 0);
         const mirror = c.getState_Mirror ? c.getState_Mirror() : Boolean(c.mirror);
-        if (y > maxY) maxY = y;
+        if (typeof x === 'number' && typeof y === 'number') {
+          occupied.push({ x, y });
+        }
         if (des) {
           compByDes[des] = { primitiveId: pid, designator: des, x, y, rotation, mirror };
         }
       }
+
+      // Parse current Protel2 netlist for pin -> net lookup (used for IC pin-alignment rewiring)
+      const pinNetLookup = {};
+      try {
+        const rawNet = (await eda.sch_Netlist.getNetlist('Protel2')) || '';
+        const netLines = rawNet.split(/\\r?\\n/).map(s => s.trim());
+        for (let i = 0; i < netLines.length; i++) {
+          if (netLines[i] === '(') {
+            const netName = netLines[++i] || '';
+            i++;
+            while (i < netLines.length && netLines[i] !== ')') {
+              const tok = netLines[i].split(/\\s+/)[0] || '';
+              if (tok.includes('-') && netName) pinNetLookup[tok] = netName;
+              i++;
+            }
+          }
+        }
+      } catch (e) {}
 
       async function resolveLcsc(lcscId) {
         const r = await eda.lib_Device.getByLcscIds(lcscId);
@@ -164,13 +184,23 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
         if (id) journal.createdFlagIds.push(id);
       }
 
-      // Open placement slots inside A4 sheet upper area for newly added passive parts
+      // Dynamic collision-free slot finder inside A4 sheet (avoids existing parts & bottom-right title block)
       let slotIdx = 0;
       function nextSlot() {
-        const x = 260 + (slotIdx % 8) * 110;
-        const y = 760 + Math.floor(slotIdx / 8) * 120;
         slotIdx++;
-        return { x, y };
+        for (let y = 840; y >= 240; y -= 120) {
+          for (let x = 240; x <= 1420; x += 110) {
+            if (x >= 840 && y <= 280) continue; // bottom-right title block zone
+            const collides = occupied.some(pt => Math.abs(pt.x - x) < 95 && Math.abs(pt.y - y) < 95);
+            if (!collides) {
+              occupied.push({ x, y });
+              return { x, y };
+            }
+          }
+        }
+        const fallback = { x: 260 + ((slotIdx - 1) % 8) * 110, y: 880 };
+        occupied.push(fallback);
+        return fallback;
       }
 
       try {
@@ -287,6 +317,15 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
               name: origName
             });
 
+            // Capture old pin geometry before removing so we can bridge any pin coordinate shift (e.g. NE555 -> TLC555)
+            const oldPinMap = {};
+            try {
+              const oldGeo = await eda.sch_SourcePin.getGeometry({ ...identity, primitiveId: target.primitiveId });
+              if (oldGeo.ok && Array.isArray(oldGeo.value)) {
+                for (const p of oldGeo.value) oldPinMap[String(p.pinNumber)] = p;
+              }
+            } catch (e) {}
+
             // Safe rebuild: remove + add (explicitly avoids Source.update stripping Device/Footprint binding)
             const rm = await eda.sch_SourcePrimitiveComponent.remove({ ...identity, primitiveId: target.primitiveId });
             if (!rm.ok) throw new Error('Remove component failed: ' + rm.error.message);
@@ -315,6 +354,43 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
             if (!rNew.ok) throw new Error('Re-add component failed: ' + rNew.error.message);
             const newPid = rNew.value.primitiveId || rNew.value.id || rNew.value;
             journal.createdComponentIds.push(newPid);
+
+            // Pin-alignment rewiring for REPLACE_COMPONENT when new symbol has shifted pin coordinates
+            if (op.action === 'REPLACE_COMPONENT' && Object.keys(oldPinMap).length > 0) {
+              const newGeo = await eda.sch_SourcePin.getGeometry({ ...identity, primitiveId: newPid });
+              if (newGeo.ok && Array.isArray(newGeo.value)) {
+                for (const np of newGeo.value) {
+                  const pNum = String(np.pinNumber);
+                  const opPin = oldPinMap[pNum];
+                  const netKey = target.designator + '-' + pNum;
+                  const oldNet = pinNetLookup[netKey];
+                  if (!oldNet) {
+                    // Unconnected pin (e.g. 555 Pin 7 DISCH) -> preserve No-Connect to keep strict DRC clean
+                    try {
+                      await eda.sch_SourcePin.setNoConnect({
+                        ...identity,
+                        primitiveId: newPid,
+                        pinId: np.pinId,
+                        noConnect: true
+                      });
+                    } catch (e) {}
+                    continue;
+                  }
+                  if (opPin && (Math.abs(opPin.x - np.x) >= 1 || Math.abs(opPin.y - np.y) >= 1)) {
+                    // If same row or column, bridge directly to old pin endpoint; otherwise add clean stub + net label
+                    if (Math.abs(opPin.y - np.y) < 1 || Math.abs(opPin.x - np.x) < 1) {
+                      await addWire([[np.x, np.y], [opPin.x, opPin.y]]);
+                    } else {
+                      const dx = np.side === 'left' ? -25 : np.side === 'right' ? 25 : 0;
+                      const dy = np.side === 'top' ? 25 : np.side === 'bottom' ? -25 : 0;
+                      await addWire([[np.x, np.y], [np.x + dx, np.y + dy]]);
+                      await addLabel(oldNet, np.x + dx, np.y + dy);
+                    }
+                  }
+                }
+              }
+            }
+
             journal.appliedOpIds.push(op.opId);
           }
         }
