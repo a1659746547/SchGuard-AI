@@ -128,6 +128,12 @@ node scripts/e2e-live-demo.mjs
 
 ![ESP32-S3 AI 语音对话开发板原理图](./docs/assets/esp32s3-ai-voice-schematic.png)
 
+### V3 便携升级版：新增 TP4056 锂电充放电 + AO3401A 边充边用路径 + ME6211 低压差 LDO + ST7789 SPI 彩屏
+
+同一工程内迭代版本图页 `V3_LiPo_TFT`（脚本见 [`scripts/build-esp32s3-ai-voice-v3.mjs`](./scripts/build-esp32s3-ai-voice-v3.mjs)），支持 3.7V 锂电池无缝充放电供电与 2.0 寸 SPI 彩屏显示 AI 表情/实时字幕，原生严格 DRC **0 Error**：
+
+![ESP32-S3 AI 语音对话 V3 锂电彩屏版原理图](./docs/assets/esp32s3-ai-voice-v3-lipo-tft.png)
+
 ---
 
 ## 验收目标与开发进度
