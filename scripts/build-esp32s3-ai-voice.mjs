@@ -56,34 +56,66 @@ async function main() {
         await new Promise(r => setTimeout(r, 700));
       }
 
-      step = 'createProject';
-      const ts = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
-      const projUuid = await eda.dmt_Project.createProject(
-        'ESP32S3_AI_Voice_V2_' + ts,
-        'esp32s3-ai-voice-v2-' + ts,
-        undefined,
-        undefined,
-        'ESP32-S3 AI Voice Assistant Schematic (8-Vendor + Senior EE Reviewed V2)'
-      );
+      step = 'reuseOrCreateProject';
+      const targetName = 'ESP32S3_AI_Voice_Assistant';
+      let projUuid = '';
+      try {
+        const cur = await eda.dmt_Project.getCurrentProjectInfo();
+        if (cur && (cur.friendlyName === targetName || cur.name === targetName)) {
+          projUuid = cur.uuid;
+        } else if (cur && cur.teamUuid) {
+          const allUuids = (await eda.dmt_Project.getAllProjectsUuid(cur.teamUuid)) || [];
+          for (const u of allUuids.slice(0, 50)) {
+            const info = await eda.dmt_Project.getProjectInfo(u);
+            if (info && info.friendlyName === targetName) {
+              projUuid = u;
+              break;
+            }
+          }
+        }
+      } catch {}
+
+      if (!projUuid) {
+        projUuid = await eda.dmt_Project.createProject(
+          targetName,
+          'esp32s3-ai-voice-assistant',
+          undefined,
+          undefined,
+          'ESP32-S3 AI Voice Assistant Schematic (8-Vendor + Senior EE Standard)'
+        );
+      }
       await eda.dmt_Project.waitForReady(projUuid, 30000);
       await eda.dmt_Project.openProject(projUuid);
       await eda.dmt_Project.waitForReady(projUuid, 30000);
       await new Promise(r => setTimeout(r, 1500));
 
-      step = 'createSchematic';
-      const schUuid = await eda.dmt_Schematic.createSchematic('ESP32S3_AI_Voice_Main');
-      await eda.dmt_Project.waitForReady(projUuid, 30000);
-      await new Promise(r => setTimeout(r, 1000));
-
-      let sch = null;
-      for (let i = 0; i < 20; i++) {
-        const schs = await eda.dmt_Schematic.getAllSchematicsInfo();
-        const found = (schs || []).find(s => s && s.uuid === schUuid) || (schs || []).find(Boolean);
-        if (found && found.page && found.page.length > 0) { sch = found; break; }
-        await new Promise(r => setTimeout(r, 400));
+      step = 'createSchematicPage';
+      const revTag = 'Rev_' + new Date().toISOString().replace(/[-:T.Z]/g, '').slice(8, 14);
+      let schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
+      let sch = schs.find(Boolean);
+      let page = null;
+      if (!sch) {
+        const schUuid = await eda.dmt_Schematic.createSchematic('ESP32S3_AI_Voice_Main');
+        await eda.dmt_Project.waitForReady(projUuid, 30000);
+        await new Promise(r => setTimeout(r, 1000));
+        for (let i = 0; i < 20; i++) {
+          schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
+          const found = schs.find(s => s && s.uuid === schUuid) || schs.find(Boolean);
+          if (found && found.page && found.page.length > 0) { sch = found; page = found.page[0]; break; }
+          await new Promise(r => setTimeout(r, 400));
+        }
+      } else {
+        // Reuse existing project: add a clean new version page inside the SAME project (no duplicate projects!)
+        const newPageUuid = await eda.dmt_Schematic.createSchematicPage(sch.uuid);
+        await eda.dmt_Project.waitForReady(projUuid, 30000);
+        schs = (await eda.dmt_Schematic.getAllSchematicsInfo()) || [];
+        sch = schs.find(s => s && s.uuid === sch.uuid) || schs.find(Boolean);
+        page = (sch && sch.page && (sch.page.find(p => p.uuid === newPageUuid) || sch.page[sch.page.length - 1])) || null;
+        if (page && page.uuid) {
+          try { await eda.dmt_Schematic.modifySchematicPageName(page.uuid, revTag); page.name = revTag; } catch {}
+        }
       }
-      if (!sch) throw new Error('Schematic page did not become ready');
-      const page = sch.page[0];
+      if (!sch || !page) throw new Error('Schematic page did not become ready');
       const tabId = await eda.dmt_EditorControl.openDocument(page.uuid);
       if (tabId) await eda.dmt_EditorControl.waitForDocumentReady(tabId, 20000);
 

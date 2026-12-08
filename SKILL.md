@@ -68,11 +68,13 @@ description: >-
 
 ---
 
-## 会话窗口防泄漏规范（零僵尸窗口铁律）
+## 会话窗口与工程列表防污染规范（零僵尸窗口 · 零垃圾工程铁律）
 
-驱动嘉立创 EDA CLI 时，AI Agent 必须严格管理窗口生命周期，防止在用户桌面堆出一堆多余窗口：
+驱动嘉立创 EDA CLI 时，AI Agent 必须严格管理窗口与工程生命周期，防止在用户桌面堆出一堆多余窗口或把工作区工程列表刷满垃圾工程：
 
-1. **审图/修图/美化严禁新开窗口**：执行 `inspect` / `audit` / `fix` / `style` 时，一律通过 `schguard sessions` 复用用户已打开的活跃会话（或离线直读 `.eprj3`），绝不调用 `lceda-pro open`。
-2. **新建/迭代原理图遵守「单窗复用」**：同一任务最多只打开 1 个 CLI 窗口；若需重绘或二次迭代，必须复用该 `sessionId`（或先执行 `lceda-pro session close --session <oldId> --destroy` 关闭旧窗后再开新窗）。
-3. **临时探测与自动化测试强制 `try / finally` 销毁**：凡是用于引脚探测、E2E 回归测试的临时窗口，必须在 `finally` 块中调用 `lceda-pro session close --session <id> --destroy` 自动清理，绝不遗留僵尸窗口。
-4. **绝不关闭用户自建窗口**：严禁对 `origin: "user"` 的会话执行 `close --destroy`。
+1. **审图/修图/美化严禁新开窗口或新建工程**：执行 `inspect` / `audit` / `fix` / `style` 时，一律通过 `schguard sessions` 复用用户已打开的活跃会话与当前工程（或离线直读 `.eprj3`），绝不调用 `lceda-pro open` 或 `createProject`。
+2. **同一设计严格「单工程复用」（禁止每次迭代刷时间戳工程）**：
+   - 同一设计项目只允许创建 **1 个工程**；后续修改/优化必须在该工程内**原地增量修改**，或通过 `copySchematicPage` / 新建图页保留版本（待客户端 CLI 开放版本控制接口后优先使用「创建节点/分支」），严禁每改一版就 `createProject(..., timestamp)` 刷出一堆历史垃圾工程；
+   - 自动化 E2E/探测临时工程必须在 `finally` 块中调用 `eda.dmt_Project.deleteProject(projUuid)` 自动清理。
+3. **新建/迭代原理图遵守「单窗复用」**：同一任务最多只打开 1 个 CLI 窗口；若需重启会话，先执行 `lceda-pro session close --session <oldId> --destroy` 关闭旧窗后再开新窗。
+4. **临时探测与自动化测试强制 `try / finally` 销毁**：凡是用于引脚探测、E2E 回归测试的临时窗口，必须在 `finally` 块中自动销毁，且严禁对 `origin: "user"` 的用户自建窗口执行 `close --destroy`。
