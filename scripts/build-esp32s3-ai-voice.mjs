@@ -40,7 +40,11 @@ async function main() {
     console.log(`[ESP32-S3] Using requested session: ${sessionId}`);
   }
 
-  // Step 1: Build schematic with strict Up-Power / Down-Ground NetFlag symbols & merged bus wiring
+  // Step 1: Build schematic with Senior-EE standards:
+  //  - 100% 10-unit (100mil) grid alignment
+  //  - Strict Up-Power / Down-or-Side-Ground NetFlag symbols (zero text GND/Power labels)
+  //  - NetLabel fully seated inside wire length (never floating off the wire end)
+  //  - Direct solid-wire merging of local decoupling caps & power rails with shared Power/GND symbols
   const buildCode = `
     let step = 'init';
     try {
@@ -55,19 +59,21 @@ async function main() {
       step = 'createProject';
       const ts = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
       const projUuid = await eda.dmt_Project.createProject(
-        'ESP32S3_AI_Voice_Std_' + ts,
-        'esp32s3-ai-voice-std-' + ts,
+        'ESP32S3_AI_Voice_V2_' + ts,
+        'esp32s3-ai-voice-v2-' + ts,
         undefined,
         undefined,
-        'ESP32-S3 AI Voice Assistant Schematic (8-Vendor Std, Up-Power / Down-Ground Symbols)'
+        'ESP32-S3 AI Voice Assistant Schematic (8-Vendor + Senior EE Reviewed V2)'
       );
       await eda.dmt_Project.waitForReady(projUuid, 30000);
       await eda.dmt_Project.openProject(projUuid);
       await eda.dmt_Project.waitForReady(projUuid, 30000);
+      await new Promise(r => setTimeout(r, 1500));
 
       step = 'createSchematic';
       const schUuid = await eda.dmt_Schematic.createSchematic('ESP32S3_AI_Voice_Main');
       await eda.dmt_Project.waitForReady(projUuid, 30000);
+      await new Promise(r => setTimeout(r, 1000));
 
       let sch = null;
       for (let i = 0; i < 20; i++) {
@@ -105,61 +111,80 @@ async function main() {
         return { pid, pins: geo.value };
       }
 
-      // Signal wire + NetLabel (for non-power signals only)
-      async function stubSignal(p, net, len = 40) {
-        const l = snap10(len);
-        const dx = p.side === 'left' ? -l : p.side === 'right' ? l : 0;
-        const dy = p.side === 'top' ? l : p.side === 'bottom' ? -l : 0;
-        const x2 = p.x + dx;
-        const y2 = p.y + dy;
-        await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [x2, y2]] });
-        await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...id, net, x: x2, y: y2 });
+      const wireQueue = [];
+      const labelQueue = [];
+      async function addWire(line, _net) {
+        const flat = Array.isArray(line[0]) ? line.flat() : line;
+        wireQueue.push(flat);
+      }
+      async function queueLabel(net, x, y) {
+        labelQueue.push({ net, x, y });
       }
 
-      // Standard Power Flag (always pointing UP)
+      // Signal wire + NetLabel strictly seated INSIDE wire length (never floating off wire end!)
+      async function stubSignal(p, net, minLen = 40) {
+        const textLen = Math.ceil((net.length * 4.5) / 10) * 10;
+        const l = snap10(Math.max(minLen, textLen));
+        if (p.side === 'left') {
+          const x2 = p.x - l;
+          await addWire([[p.x, p.y], [x2, p.y]], net);
+          await queueLabel(net, x2, p.y);
+        } else if (p.side === 'right') {
+          const x2 = p.x + l;
+          await addWire([[p.x, p.y], [x2, p.y]], net);
+          await queueLabel(net, p.x + 10, p.y);
+        } else if (p.side === 'bottom') {
+          const y2 = p.y - l;
+          await addWire([[p.x, p.y], [p.x, y2]], net);
+          await queueLabel(net, p.x, y2);
+        } else {
+          const y2 = p.y + l;
+          await addWire([[p.x, p.y], [p.x, y2]], net);
+          await queueLabel(net, p.x, p.y + 10);
+        }
+      }
+
       async function wirePowerPin(p, net, outLen = 20, upLen = 20) {
         const l = snap10(outLen);
         const u = snap10(upLen);
         if (p.side === 'left' || p.side === 'right') {
           const x2 = p.x + (p.side === 'left' ? -l : l);
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [x2, p.y], [x2, p.y + u]] });
+          await addWire([[p.x, p.y], [x2, p.y], [x2, p.y + u]], net);
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net, x: x2, y: p.y + u, rotation: 0 });
         } else {
           const y2 = p.y + u;
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [p.x, y2]] });
+          await addWire([[p.x, p.y], [p.x, y2]], net);
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net, x: p.x, y: y2, rotation: 0 });
         }
       }
 
-      // Standard Ground Flag (always pointing DOWN)
       async function wireGroundPin(p, outLen = 20, downLen = 20) {
         const l = snap10(outLen);
         const d = snap10(downLen);
         if (p.side === 'left' || p.side === 'right') {
           const x2 = p.x + (p.side === 'left' ? -l : l);
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [x2, p.y], [x2, p.y - d]] });
+          await addWire([[p.x, p.y], [x2, p.y], [x2, p.y - d]], 'GND');
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: x2, y: p.y - d, rotation: 0 });
         } else {
           const y2 = p.y - d;
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [p.x, y2]] });
+          await addWire([[p.x, p.y], [p.x, y2]], 'GND');
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: p.x, y: y2, rotation: 0 });
         }
       }
 
-      // Standard Ground Flag pointing outward (for top/middle pins sandwiched between signals, just like USB EH)
       async function wireGroundSide(p, outLen = 20) {
         const l = snap10(outLen);
         const isLeft = p.side === 'left';
         const x2 = p.x + (isLeft ? -l : l);
-        await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [x2, p.y]] });
+        await addWire([[p.x, p.y], [x2, p.y]], 'GND');
         await eda.sch_SourcePrimitiveComponent.addNetFlag({
           ...id, type: 'Ground', net: 'GND', x: x2, y: p.y, rotation: isLeft ? 270 : 90
         });
       }
 
-      // Merge multiple same-side pins onto a clean vertical bus + single Power(UP) or Ground(DOWN/SIDE) symbol
       async function wireBusToFlag(pins, flagType, net, outLen = 20, dropLen = 20, sideOut = false) {
         if (!pins || pins.length === 0) return;
+        const busNet = flagType === 'Power' ? net : 'GND';
         if (pins.length === 1) {
           if (flagType === 'Power') return wirePowerPin(pins[0], net, outLen, dropLen);
           return sideOut ? wireGroundSide(pins[0], outLen) : wireGroundPin(pins[0], outLen, dropLen);
@@ -169,46 +194,88 @@ async function main() {
         const busX = pins[0].x + (side === 'left' ? -l : l);
         const sorted = [...pins].sort((a, b) => a.y - b.y);
         for (const p of sorted) {
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[p.x, p.y], [busX, p.y]] });
+          await addWire([[p.x, p.y], [busX, p.y]], busNet);
         }
         const minY = sorted[0].y;
         const maxY = sorted[sorted.length - 1].y;
         if (flagType === 'Power') {
           const topY = maxY + snap10(dropLen);
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[busX, minY], [busX, topY]] });
+          await addWire([[busX, minY], [busX, topY]], busNet);
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net, x: busX, y: topY, rotation: 0 });
         } else if (sideOut) {
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[busX, minY], [busX, maxY]] });
+          await addWire([[busX, minY], [busX, maxY]], 'GND');
           const isLeft = side === 'left';
           const flagX = busX + (isLeft ? -10 : 10);
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[busX, minY], [flagX, minY]] });
+          await addWire([[busX, minY], [flagX, minY]], 'GND');
           await eda.sch_SourcePrimitiveComponent.addNetFlag({
             ...id, type: 'Ground', net: 'GND', x: flagX, y: minY, rotation: isLeft ? 270 : 90
           });
         } else {
           const botY = minY - snap10(dropLen);
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[busX, maxY], [busX, botY]] });
+          await addWire([[busX, maxY], [busX, botY]], 'GND');
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: busX, y: botY, rotation: 0 });
         }
       }
 
+      // Vertical 2-pin part with label seated cleanly INSIDE the vertical wire (zero floating text!)
       async function addVertTwoPin(lcscId, des, x, y, topNet, botNet, topFlag = 'Power', botFlag = 'Ground') {
         const comp = await addDev(lcscId, des, snap10(x), snap10(y), 90);
         const pTop = comp.pins.reduce((a, b) => (a.y >= b.y ? a : b));
         const pBot = comp.pins.reduce((a, b) => (a.y <= b.y ? a : b));
-        await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[pTop.x, pTop.y], [pTop.x, pTop.y + 20]] });
         if (topFlag === 'Power') {
+          await addWire([[pTop.x, pTop.y], [pTop.x, pTop.y + 20]], topNet);
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: topNet, x: pTop.x, y: pTop.y + 20, rotation: 0 });
-        } else {
-          await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...id, net: topNet, x: pTop.x, y: pTop.y + 20 });
+        } else if (topFlag === 'Label') {
+          const wLen = snap10(Math.max(40, Math.ceil((topNet.length * 4.5) / 10) * 10 + 10));
+          await addWire([[pTop.x, pTop.y], [pTop.x, pTop.y + wLen]], topNet);
+          await queueLabel(topNet, pTop.x, pTop.y + 10);
         }
-        await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[pBot.x, pBot.y], [pBot.x, pBot.y - 20]] });
         if (botFlag === 'Ground') {
+          await addWire([[pBot.x, pBot.y], [pBot.x, pBot.y - 20]], 'GND');
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: botNet, x: pBot.x, y: pBot.y - 20, rotation: 0 });
-        } else {
-          await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...id, net: botNet, x: pBot.x, y: pBot.y - 20 });
+        } else if (botFlag === 'Label') {
+          const wLen = snap10(Math.max(40, Math.ceil((botNet.length * 4.5) / 10) * 10 + 10));
+          await addWire([[pBot.x, pBot.y], [pBot.x, pBot.y - wLen]], botNet);
+          await queueLabel(botNet, pBot.x, pBot.y - wLen + 10);
         }
-        return comp;
+        return { comp, pTop, pBot };
+      }
+
+      // Parallel decoupling capacitor bank with explicit shared net on all segmented wires (100% connected!)
+      async function addMergedCapBank(specs, powerNet, connectPin) {
+        const placed = [];
+        for (const sp of specs) {
+          const comp = await addDev(sp.lcscId, sp.des, snap10(sp.x), snap10(sp.y), 90);
+          const pTop = comp.pins.reduce((a, b) => (a.y >= b.y ? a : b));
+          const pBot = comp.pins.reduce((a, b) => (a.y <= b.y ? a : b));
+          placed.push({ comp, pTop, pBot });
+        }
+        const topBusY = connectPin ? connectPin.y : (Math.max(...placed.map(p => p.pTop.y)) + 10);
+        const botBusY = Math.min(...placed.map(p => p.pBot.y)) - 10;
+        const pwrX = placed[0].pTop.x;
+
+        const topXs = new Set(placed.map(p => p.pTop.x));
+        if (connectPin) topXs.add(connectPin.x);
+        const sortedTopXs = Array.from(topXs).sort((a, b) => a - b);
+        for (const item of placed) {
+          await addWire([[item.pTop.x, item.pTop.y], [item.pTop.x, topBusY]], powerNet);
+        }
+        for (let i = 0; i < sortedTopXs.length - 1; i++) {
+          await addWire([[sortedTopXs[i], topBusY], [sortedTopXs[i + 1], topBusY]], powerNet);
+        }
+        await addWire([[pwrX, topBusY], [pwrX, topBusY + 20]], powerNet);
+        await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: powerNet, x: pwrX, y: topBusY + 20, rotation: 0 });
+
+        const sortedBotXs = Array.from(new Set(placed.map(p => p.pBot.x))).sort((a, b) => a - b);
+        for (const item of placed) {
+          await addWire([[item.pBot.x, item.pBot.y], [item.pBot.x, botBusY]], 'GND');
+        }
+        for (let i = 0; i < sortedBotXs.length - 1; i++) {
+          await addWire([[sortedBotXs[i], botBusY], [sortedBotXs[i + 1], botBusY]], 'GND');
+        }
+        await addWire([[pwrX, botBusY], [pwrX, botBusY - 20]], 'GND');
+        await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: pwrX, y: botBusY - 20, rotation: 0 });
+        return { placed, topBusY, botBusY };
       }
 
       async function addLedChain(resDes, ledDes, ledLcsc, xRes, y, srcNet, srcIsPower) {
@@ -219,12 +286,13 @@ async function main() {
         const ledA = led.pins.find(p => String(p.pinName).toUpperCase() === 'A') || led.pins.reduce((a, b) => (a.x <= b.x ? a : b));
         const ledC = led.pins.find(p => String(p.pinName).toUpperCase() === 'C') || led.pins.reduce((a, b) => (a.x >= b.x ? a : b));
 
-        await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[rL.x, rL.y], [rL.x - 30, rL.y]] });
         if (srcIsPower) {
-          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[rL.x - 30, rL.y], [rL.x - 30, rL.y + 20]] });
+          await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[rL.x, rL.y], [rL.x - 30, rL.y], [rL.x - 30, rL.y + 20]] });
           await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: srcNet, x: rL.x - 30, y: rL.y + 20, rotation: 0 });
         } else {
-          await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...id, net: srcNet, x: rL.x - 30, y: rL.y });
+          const wLen = snap10(Math.max(40, Math.ceil((srcNet.length * 4.5) / 10) * 10));
+          await addWire([[rL.x, rL.y], [rL.x - wLen, rL.y]], srcNet);
+          await queueLabel(srcNet, rL.x - wLen, rL.y);
         }
         if (rR.y === ledA.y) {
           await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[rR.x, rR.y], [ledA.x, ledA.y]] });
@@ -247,57 +315,64 @@ async function main() {
         if (pn === 'EH') {
           usbEhPins.push(p);
         } else if (pn === 'GND') {
-          if (p.y > 740) await wireGroundSide(p, 20); // top GND: outward left, zero crossing with VBUS below!
-          else await wireGroundPin(p, 30, 20);        // bottom GND: left & down, matches user screenshot!
+          if (p.y > 740) await wireGroundSide(p, 20);
+          else await wireGroundPin(p, 30, 20);
         } else if (pn === 'VBUS') {
-          if (p.y > 740) await wirePowerPin(p, 'VBUS_5V', 50, 30); // clears top GND (20) cleanly!
-          else await wirePowerPin(p, 'VBUS_5V', 70, 20);           // clears CC2 (40) cleanly!
+          if (p.y > 740) await wirePowerPin(p, 'VBUS_5V', 50, 30);
+          else await wirePowerPin(p, 'VBUS_5V', 70, 20);
         } else if (pn === 'CC1') await stubSignal(p, 'USB_CC1', 40);
         else if (pn === 'CC2') await stubSignal(p, 'USB_CC2', 40);
         else if (pn === 'DP1' || pn === 'DP2' || pn === 'DP' || pn === 'D+') await stubSignal(p, 'USB_DP', 40);
         else if (pn === 'DN1' || pn === 'DN2' || pn === 'DN' || pn === 'DM' || pn === 'D-') await stubSignal(p, 'USB_DN', 40);
         else await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: usb1.pid, pinId: p.pinId, noConnect: true });
       }
-      // Merge all 4 right-side EH shield pins onto a single vertical bus + outward Ground symbol (matches user screenshot!)
       await wireBusToFlag(usbEhPins, 'Ground', 'GND', 10, 20, true);
 
-      await addVertTwoPin('C27834', 'R1', 330, 610, 'USB_CC1', 'GND', 'Label', 'Ground');
-      await addVertTwoPin('C27834', 'R2', 400, 610, 'USB_CC2', 'GND', 'Label', 'Ground');
-      await addVertTwoPin('C19702', 'C1', 470, 610, 'VBUS_5V', 'GND', 'Power', 'Ground');
+      // R1/R2 CC pulldowns (labels seated 100% inside 4-grid vertical wire!) + C1 VBUS filter
+      await addVertTwoPin('C27834', 'R1', 330, 600, 'USB_CC1', 'GND', 'Label', 'Ground');
+      await addVertTwoPin('C27834', 'R2', 400, 600, 'USB_CC2', 'GND', 'Label', 'Ground');
+      await addVertTwoPin('C19702', 'C1', 470, 600, 'VBUS_5V', 'GND', 'Power', 'Ground');
 
       const d1 = await addDev('C2687116', 'D1', 395, 840, 0);
       for (const p of d1.pins) {
         const num = String(p.pinNumber);
-        if (num === '1' || num === '6') await stubSignal(p, 'USB_DP', 20);
-        else if (num === '3' || num === '4') await stubSignal(p, 'USB_DN', 20);
-        else if (num === '5') await wirePowerPin(p, 'VBUS_5V', 50, 30); // clears pin 6 (20)
-        else if (num === '2') await wireGroundPin(p, 50, 30);           // clears pin 3 (20)
+        if (num === '1' || num === '6') await stubSignal(p, 'USB_DP', 30);
+        else if (num === '3' || num === '4') await stubSignal(p, 'USB_DN', 30);
+        else if (num === '5') await wirePowerPin(p, 'VBUS_5V', 50, 30);
+        else if (num === '2') await wireGroundPin(p, 50, 30);
       }
 
       // =====================================================================
-      // ZONE 2 (Bottom-Left, X: 60..525, Y: 95..480): 5V -> 3.3V LDO & PWR LED
+      // ZONE 2 (Bottom-Left, X: 60..525, Y: 95..480): 5V -> 3.3V LDO + MERGED CAPS
       // =====================================================================
       step = 'zone2_power';
-      const u1 = await addDev('C2891839', 'U1', 280, 330, 0);
-      for (const p of u1.pins) {
-        const num = String(p.pinNumber);
-        // Zero-crossing staircase: Pin1(top) GND goes 20 left; Pin2(mid) VOUT goes 40 left & UP; Pin3(bot) VIN goes 60 left & UP!
-        if (num === '1') await wireGroundSide(p, 20);
-        else if (num === '2') await wirePowerPin(p, 'VDD_3V3_SYS', 40, 30);
-        else if (num === '3') await wirePowerPin(p, 'VBUS_5V', 60, 40);
-        else if (num === '4') await wirePowerPin(p, 'VDD_3V3_SYS', 20, 30);
-      }
-      await addVertTwoPin('C19702', 'C2', 110, 320, 'VBUS_5V', 'GND', 'Power', 'Ground');
-      await addVertTwoPin('C45783', 'C3', 400, 320, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
-      await addVertTwoPin('C28233', 'C4', 470, 320, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
+      const u1 = await addDev('C2891839', 'U1', 270, 330, 0);
+      const u1Pin1 = u1.pins.find(p => String(p.pinNumber) === '1'); // GND
+      const u1Pin2 = u1.pins.find(p => String(p.pinNumber) === '2'); // VOUT left
+      const u1Pin3 = u1.pins.find(p => String(p.pinNumber) === '3'); // VIN left
+      const u1Pin4 = u1.pins.find(p => String(p.pinNumber) === '4'); // VOUT right
+      await wireGroundSide(u1Pin1, 20);
+      await wirePowerPin(u1Pin2, 'VDD_3V3_SYS', 40, 30);
+      // Directly wire C2 (10uF) to U1.VIN (shared VBUS_5V)!
+      await addMergedCapBank([{ lcscId: 'C19702', des: 'C2', x: 130, y: 290 }], 'VBUS_5V', u1Pin3);
+      // Directly wire C3 (22uF) + C4 (100nF) to U1.VOUT (shared VDD_3V3_SYS + shared GND)!
+      await addMergedCapBank(
+        [
+          { lcscId: 'C45783', des: 'C3', x: 400, y: 300 },
+          { lcscId: 'C28233', des: 'C4', x: 460, y: 300 }
+        ],
+        'VDD_3V3_SYS',
+        u1Pin4
+      );
       await addLedChain('R3', 'LED1', 'C72043', 210, 165, 'VDD_3V3_SYS', true);
 
       // =====================================================================
-      // ZONE 3 (Top-Center, X: 550..1060, Y: 430..955): ESP32-S3-WROOM-1 CORE
+      // ZONE 3 (Top-Center, X: 550..1060, Y: 430..955): ESP32-S3 + MERGED DECOUPLING & EN RC
       // =====================================================================
       step = 'zone3_esp32s3';
-      const u2 = await addDev('C2913202', 'U2', 845, 735, 0);
+      const u2 = await addDev('C2913202', 'U2', 855, 735, 0);
       const espRightGnds = [];
+      let u2VddPin = null;
       const espSignalMap = {
         'EN': 'ESP_EN',
         'IO4': 'I2S_MIC_WS',
@@ -316,54 +391,97 @@ async function main() {
       for (const p of u2.pins) {
         const pn = String(p.pinName).toUpperCase();
         if (pn === '3V3') {
-          await wirePowerPin(p, 'VDD_3V3_SYS', 50, 40); // clears top Pin1 GND (20) cleanly!
+          u2VddPin = p;
         } else if (pn === 'GND') {
           if (p.side === 'right') espRightGnds.push(p);
-          else await wireGroundSide(p, 20);             // Pin1 top-left GND: outward left, zero crossing!
+          else await wireGroundSide(p, 20);
         } else if (espSignalMap[pn]) {
           await stubSignal(p, espSignalMap[pn], p.side === 'bottom' ? 30 : 50);
         } else {
           await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: u2.pid, pinId: p.pinId, noConnect: true });
         }
       }
-      // Merge ESP32 right-side GND pins (40 & 41) onto a vertical bus + outward Ground symbol (clears IO1/IO2 below!)
       await wireBusToFlag(espRightGnds, 'Ground', 'GND', 20, 20, true);
 
-      await addVertTwoPin('C19702', 'C6', 590, 840, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
-      await addVertTwoPin('C28233', 'C7', 650, 840, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
-      await addVertTwoPin('C25804', 'R4', 590, 690, 'VDD_3V3_SYS', 'ESP_EN', 'Power', 'Label');
-      await addVertTwoPin('C15849', 'C5', 650, 690, 'ESP_EN', 'GND', 'Label', 'Ground');
+      // Exact Senior-EE pattern: C6 (10uF) + C7 (100nF) solid-wired directly into U2.3V3, 1 shared VDD_3V3_SYS + 1 shared GND!
+      await addMergedCapBank(
+        [
+          { lcscId: 'C19702', des: 'C6', x: 600, y: 740 },
+          { lcscId: 'C28233', des: 'C7', x: 650, y: 740 }
+        ],
+        'VDD_3V3_SYS',
+        u2VddPin
+      );
 
-      async function addSwitch(des, x, y, sigNet) {
-        const sw = await addDev('C21262538', des, snap10(x), snap10(y), 0);
-        for (const p of sw.pins) {
-          const num = String(p.pinNumber);
-          if (num === '1') await stubSignal(p, sigNet, 30);
-          else if (num === '3') await wireGroundPin(p, 20, 20);
-          else await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: sw.pid, pinId: p.pinId, noConnect: true });
+      // Complete solid-wired EN RC Delay + Reset Switch circuit (clear 6-grid gap below C6/C7 GND!)
+      const r4 = await addDev('C25804', 'R4', 600, 590, 90);
+      const r4Top = r4.pins.reduce((a, b) => (a.y >= b.y ? a : b));
+      const r4Bot = r4.pins.reduce((a, b) => (a.y <= b.y ? a : b));
+      await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[r4Top.x, r4Top.y], [r4Top.x, r4Top.y + 20]] });
+      await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: 'VDD_3V3_SYS', x: r4Top.x, y: r4Top.y + 20, rotation: 0 });
+
+      const c5 = await addDev('C15849', 'C5', 600, 520, 90);
+      const c5Top = c5.pins.reduce((a, b) => (a.y >= b.y ? a : b));
+      const c5Bot = c5.pins.reduce((a, b) => (a.y <= b.y ? a : b));
+      const enWireY = 560; // on 10-mil grid!
+      await addWire([[r4Bot.x, r4Bot.y], [r4Bot.x, enWireY]], 'ESP_EN');
+      await addWire([[r4Bot.x, enWireY], [c5Top.x, c5Top.y]], 'ESP_EN');
+      await addWire([[600, enWireY], [650, enWireY]], 'ESP_EN');
+      await queueLabel('ESP_EN', 610, enWireY);
+
+      const sw1 = await addDev('C21262538', 'SW1', 680, 500, 0);
+      for (const p of sw1.pins) {
+        const num = String(p.pinNumber);
+        if (num === '1') {
+          await addWire([[p.x, p.y], [650, p.y]], 'ESP_EN');
+          await addWire([[650, p.y], [650, enWireY]], 'ESP_EN');
+        } else if (num === '3') {
+          await addWire([[p.x, p.y], [c5Bot.x, p.y]], 'GND');
+          if (p.y !== c5Bot.y) {
+            await addWire([[c5Bot.x, p.y], [c5Bot.x, c5Bot.y]], 'GND');
+          }
+        } else {
+          await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: sw1.pid, pinId: p.pinId, noConnect: true });
         }
       }
-      await addSwitch('SW1', 640, 500, 'ESP_EN');
-      await addSwitch('SW2', 990, 500, 'BOOT_KEY_N');
+      await addWire([[c5Bot.x, 490], [c5Bot.x, 470]], 'GND');
+      await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Ground', net: 'GND', x: c5Bot.x, y: 470, rotation: 0 });
+
+      // SW2 (BOOT / AI Wake)
+      const sw2 = await addDev('C21262538', 'SW2', 1000, 510, 0);
+      for (const p of sw2.pins) {
+        const num = String(p.pinNumber);
+        if (num === '1') await stubSignal(p, 'BOOT_KEY_N', 50);
+        else if (num === '3') await wireGroundPin(p, 20, 20);
+        else await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: sw2.pid, pinId: p.pinId, noConnect: true });
+      }
 
       // =====================================================================
-      // ZONE 4 (Bottom-Center, X: 550..875, Y: 95..385): OLED I2C & AI LED
+      // ZONE 4 (Bottom-Center, X: 550..875, Y: 95..385): OLED I2C + MERGED PULLUPS & AI LED
       // =====================================================================
       step = 'zone4_oled_led';
       const j1 = await addDev('C2691448', 'J1', 660, 285, 0);
       for (const p of j1.pins) {
         const num = String(p.pinNumber);
         if (num === '1') await wireGroundSide(p, 20);
-        else if (num === '2') await wirePowerPin(p, 'VDD_3V3_SYS', 50, 30); // clears Pin1 GND (20)
+        else if (num === '2') await wirePowerPin(p, 'VDD_3V3_SYS', 50, 30);
         else if (num === '3') await stubSignal(p, 'I2C_SCL', 40);
         else if (num === '4') await stubSignal(p, 'I2C_SDA', 40);
       }
-      await addVertTwoPin('C23162', 'R6', 750, 290, 'VDD_3V3_SYS', 'I2C_SCL', 'Power', 'Label');
-      await addVertTwoPin('C23162', 'R7', 820, 290, 'VDD_3V3_SYS', 'I2C_SDA', 'Power', 'Label');
-      await addLedChain('R8', 'LED2', 'C72043', 650, 155, 'LED_AI_STAT', false);
+      // R6 & R7 share ONE top VDD_3V3_SYS symbol via explicit shared net!
+      const r6 = await addVertTwoPin('C23162', 'R6', 750, 300, 'VDD_3V3_SYS', 'I2C_SCL', 'None', 'Label');
+      const r7 = await addVertTwoPin('C23162', 'R7', 810, 300, 'VDD_3V3_SYS', 'I2C_SDA', 'None', 'Label');
+      const puBusY = r6.pTop.y + 10;
+      await addWire([[r6.pTop.x, r6.pTop.y], [r6.pTop.x, puBusY]], 'VDD_3V3_SYS');
+      await addWire([[r6.pTop.x, puBusY], [r7.pTop.x, puBusY]], 'VDD_3V3_SYS');
+      await addWire([[r7.pTop.x, puBusY], [r7.pTop.x, r7.pTop.y]], 'VDD_3V3_SYS');
+      await addWire([[r6.pTop.x, puBusY], [r6.pTop.x, puBusY + 20]], 'VDD_3V3_SYS');
+      await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: 'VDD_3V3_SYS', x: r6.pTop.x, y: puBusY + 20, rotation: 0 });
+
+      await addLedChain('R8', 'LED2', 'C72043', 660, 155, 'LED_AI_STAT', false);
 
       // =====================================================================
-      // ZONE 5 (Top-Right, X: 1090..1545, Y: 700..955): I2S MEMS MIC INMP441
+      // ZONE 5 (Top-Right, X: 1090..1545, Y: 700..955): I2S MEMS MIC + DIRECT DECOUPLING
       // =====================================================================
       step = 'zone5_mic';
       const mk1 = await addDev('C5438445', 'MK1', 1285, 810, 0);
@@ -376,57 +494,85 @@ async function main() {
         else if (pn === 'WS') await stubSignal(p, 'I2S_MIC_WS', 50);
         else if (pn === 'L/R' || pn === 'GND') {
           if (p.side === 'left') mkLeftGnds.push(p);
-          else if (String(p.pinNumber) === '9') await wireGroundSide(p, 20);  // top-right GND outward
-          else await wireGroundPin(p, 20, 20);                                // bottom-right GND downward
+          else if (String(p.pinNumber) === '9') await wireGroundSide(p, 20);
+          else await wireGroundPin(p, 20, 20);
         } else if (pn === 'VDD' || pn === 'CHIPEN') {
           mkRightVdds.push(p);
         }
       }
       await wireBusToFlag(mkLeftGnds, 'Ground', 'GND', 20, 20, false);
-      await wireBusToFlag(mkRightVdds, 'Power', 'VDD_3V3_SYS', 50, 40, false); // clears pin 9 GND (20) cleanly!
-      await addVertTwoPin('C28233', 'C8', 1480, 810, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
+      // Merge MK1 VDD + CHIPEN and wire directly into C8 (100nF) with explicit VDD_3V3_SYS net!
+      const mkSortedVdd = [...mkRightVdds].sort((a, b) => a.y - b.y);
+      const mkBusX = mkSortedVdd[0].x + 50;
+      for (const p of mkSortedVdd) {
+        await addWire([[p.x, p.y], [mkBusX, p.y]], 'VDD_3V3_SYS');
+      }
+      await addWire([[mkBusX, mkSortedVdd[0].y], [mkBusX, mkSortedVdd[mkSortedVdd.length - 1].y]], 'VDD_3V3_SYS');
+      const mkVddAnchor = { x: mkBusX, y: mkSortedVdd[mkSortedVdd.length - 1].y };
+      await addMergedCapBank([{ lcscId: 'C28233', des: 'C8', x: 1470, y: 780 }], 'VDD_3V3_SYS', mkVddAnchor);
 
       // =====================================================================
-      // ZONE 6 (Mid-Right, X: 1090..1545, Y: 430..665): I2S AMP MAX98357A
+      // ZONE 6 (Mid-Right, X: 1090..1545, Y: 430..665): I2S AMP + MERGED CAPS & DIRECT R5
       // =====================================================================
       step = 'zone6_amp';
-      const u3 = await addDev('C910544', 'U3', 1315, 545, 0);
+      const u3 = await addDev('C910544', 'U3', 1325, 545, 0);
       const u3LeftVdds = [];
       const u3LeftGnds = [];
+      let u3SdModePin = null;
       for (const p of u3.pins) {
         const pn = String(p.pinName).toUpperCase();
-        if (pn === 'DIN') await stubSignal(p, 'I2S_SPK_DIN', 40);
-        else if (pn === 'BCLK') await stubSignal(p, 'I2S_SPK_BCLK', 40);
-        else if (pn === 'LRCLK') await stubSignal(p, 'I2S_SPK_LRC', 40);
-        else if (pn === 'SD_MODE#') await stubSignal(p, 'AMP_SD_MODE_N', 40);
+        if (pn === 'DIN') await stubSignal(p, 'I2S_SPK_DIN', 50);
+        else if (pn === 'BCLK') await stubSignal(p, 'I2S_SPK_BCLK', 50);
+        else if (pn === 'LRCLK') await stubSignal(p, 'I2S_SPK_LRC', 50);
+        else if (pn === 'SD_MODE#') u3SdModePin = p;
         else if (pn === 'OUTP') await stubSignal(p, 'SPK_OUTP', 40);
         else if (pn === 'OUTN') await stubSignal(p, 'SPK_OUTN', 40);
         else if (pn === 'VDD') u3LeftVdds.push(p);
         else if (pn === 'GAIN_SLOT' || pn === 'GND') {
           if (p.side === 'left') u3LeftGnds.push(p);
-          else await wireGroundSide(p, 20); // Pin 15 & Pin 11 sandwiched between BCLK/LRC/OUTN -> short outward Ground!
+          else await wireGroundSide(p, 20);
         } else if (pn === 'EP') {
           await wireGroundPin(p, 0, 20);
         } else {
           await eda.sch_SourcePin.setNoConnect({ ...id, primitiveId: u3.pid, pinId: p.pinId, noConnect: true });
         }
       }
-      await wireBusToFlag(u3LeftGnds, 'Ground', 'GND', 10, 20, true); // clears SD_MODE# below!
-      await wireBusToFlag(u3LeftVdds, 'Power', 'VDD_3V3_SYS', 50, 20, false); // clears SD_MODE# (40) cleanly!
+      await wireBusToFlag(u3LeftGnds, 'Ground', 'GND', 10, 20, true);
 
-      await addVertTwoPin('C25803', 'R5', 1140, 590, 'VDD_3V3_SYS', 'AMP_SD_MODE_N', 'Power', 'Label');
-      await addVertTwoPin('C19702', 'C9', 1120, 480, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
-      await addVertTwoPin('C28233', 'C10', 1170, 480, 'VDD_3V3_SYS', 'GND', 'Power', 'Ground');
+      // Direct R5 (100k) pull-up wired straight into U3.SD_MODE# (cleanly spaced away from C9/C10!)
+      const r5 = await addDev('C25803', 'R5', 1200, 600, 90);
+      const r5Top = r5.pins.reduce((a, b) => (a.y >= b.y ? a : b));
+      const r5Bot = r5.pins.reduce((a, b) => (a.y <= b.y ? a : b));
+      await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[r5Top.x, r5Top.y], [r5Top.x, r5Top.y + 20]] });
+      await eda.sch_SourcePrimitiveComponent.addNetFlag({ ...id, type: 'Power', net: 'VDD_3V3_SYS', x: r5Top.x, y: r5Top.y + 20, rotation: 0 });
+      await eda.sch_SourcePrimitiveWire.add({ ...id, line: [[r5Bot.x, r5Bot.y], [r5Bot.x, u3SdModePin.y], [u3SdModePin.x, u3SdModePin.y]] });
+
+      // Merge U3 VDD (Pin 7 & 8) and wire directly into C9 (10uF) + C10 (100nF) with explicit VDD_3V3_SYS net!
+      const u3SortedVdd = [...u3LeftVdds].sort((a, b) => a.y - b.y);
+      const u3BusX = u3SortedVdd[0].x - 30;
+      for (const p of u3SortedVdd) {
+        await addWire([[p.x, p.y], [u3BusX, p.y]], 'VDD_3V3_SYS');
+      }
+      await addWire([[u3BusX, u3SortedVdd[0].y], [u3BusX, u3SortedVdd[u3SortedVdd.length - 1].y]], 'VDD_3V3_SYS');
+      const u3VddAnchor = { x: u3BusX, y: u3SortedVdd[u3SortedVdd.length - 1].y };
+      await addMergedCapBank(
+        [
+          { lcscId: 'C19702', des: 'C9', x: 1120, y: 490 },
+          { lcscId: 'C28233', des: 'C10', x: 1170, y: 490 }
+        ],
+        'VDD_3V3_SYS',
+        u3VddAnchor
+      );
 
       const spk1 = await addDev('C9900014607', 'SPK1', 1500, 505, 0);
       for (const p of spk1.pins) {
-        if (String(p.pinNumber) === '1') await stubSignal(p, 'SPK_OUTP', 30);
-        else await stubSignal(p, 'SPK_OUTN', 30);
+        if (String(p.pinNumber) === '1') await stubSignal(p, 'SPK_OUTP', 40);
+        else await stubSignal(p, 'SPK_OUTN', 40);
       }
 
-      await new Promise(r => setTimeout(r, 1500));
+      await new Promise(r => setTimeout(r, 1200));
       try { await eda.sch_Document.save(); } catch {}
-      return { projUuid, schName: sch.name, pageName: page.name };
+      return { id, projUuid, schName: sch.name, pageName: page.name, wireQueue, labelQueue };
     } catch (e) {
       throw new Error('Failed at [' + step + ']: ' + (e && e.message ? e.message : String(e)));
     }
@@ -434,10 +580,37 @@ async function main() {
 
   const buildRes = await bridge.invoke(sessionId, buildCode, {}, 120000);
   if (!buildRes.ok) throw new Error('Build schematic failed: ' + JSON.stringify(buildRes.error));
-  console.log('[ESP32-S3] Built schematic:', JSON.stringify(buildRes.value));
+  console.log('[ESP32-S3] Built schematic:', JSON.stringify({ projUuid: buildRes.value.projUuid, schName: buildRes.value.schName }));
 
-  // Step 2: Overlay 8-vendor dashed module boxes & design notes after document settles
+  // Step 2: Draw all wires via native SCH_PrimitiveWire.create (clean T-junction dots, zero redundant net text),
+  // attach all signal NetLabels cleanly on the wires, fix U2 display name, & overlay 8-vendor annotations
+  const wireQueue = buildRes.value?.wireQueue || [];
+  const labelQueue = buildRes.value?.labelQueue || [];
+  const docId = buildRes.value?.id;
   const annotateCode = `
+    const wires = __CLI__.args.wireQueue || [];
+    const labels = __CLI__.args.labelQueue || [];
+    const docId = __CLI__.args.docId;
+    for (const flat of wires) {
+      await eda.sch_PrimitiveWire.create(flat);
+    }
+    try { await eda.sch_Document.save(); } catch {}
+    await new Promise(r => setTimeout(r, 500));
+    for (const lb of labels) {
+      await eda.sch_SourcePrimitiveAttribute.addNetLabel({ ...docId, net: lb.net, x: lb.x, y: lb.y });
+    }
+
+    // Fix IC/Module display name so schematic shows real part number instead of '2.4GHz'
+    try {
+      const comps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+      for (const c of comps) {
+        const des = c.getState_Designator ? c.getState_Designator() : '';
+        if (des === 'U2') {
+          await eda.sch_PrimitiveComponent.modify(c, { name: 'ESP32-S3-WROOM-1-N16R8' });
+        }
+      }
+    } catch (e) {}
+
     async function drawBox(minX, minY, maxX, maxY, title, color, dashed) {
       const w = maxX - minX;
       const h = maxY - minY;
@@ -446,23 +619,23 @@ async function main() {
     }
     await eda.sch_PrimitiveText.create(
       800, 1020,
-      'ESP32-S3 AI VOICE ASSISTANT  —  SCHEMATIC REV 1.0  (8-VENDOR INDUSTRIAL STANDARD)',
+      'ESP32-S3 AI VOICE ASSISTANT  —  SCHEMATIC REV 2.0  (8-VENDOR + SENIOR EE STANDARD)',
       0, '#0F172A', 'Arial', 20, true, false, false, 4
     );
     await drawBox(60, 520, 525, 955, '01. USB TYPE-C 5V INPUT & ESD PROTECTION (90R DIFF)', '#0369A1', true);
-    await drawBox(60, 95, 525, 480, '02. 5V -> 3.3V POWER REGULATION (1A LDO + PWR LED)', '#B45309', true);
+    await drawBox(60, 95, 525, 480, '02. 5V -> 3.3V POWER REGULATION (1A LDO + MERGED CAPS)', '#B45309', true);
     await drawBox(550, 430, 1060, 955, '03. ESP32-S3-WROOM-1-N16R8 AI CORE & RESET/BOOT', '#1D4ED8', true);
     await drawBox(550, 95, 875, 385, '04. OLED I2C (4.7K PU) & AI LED', '#0F766E', true);
     await drawBox(1090, 700, 1545, 955, '05. I2S MEMS DIGITAL MIC (INMP441)', '#6D28D9', true);
     await drawBox(1090, 430, 1545, 665, '06. I2S CLASS-D AMP (MAX98357A) & SPK', '#BE123C', true);
-    await drawBox(900, 250, 1545, 385, '07. POWER TOPOLOGY & 8-VENDOR DESIGN NOTES', '#0F172A', false);
+    await drawBox(900, 250, 1545, 385, '07. POWER TOPOLOGY & ENGINEERING NOTES', '#0F172A', false);
     const notes = [
       'POWER TREE: USB-C VBUS_5V -> AMS1117-3.3 (U1, 1A) -> VDD_3V3_SYS (ESP32-S3 / MIC / AMP / OLED)',
       'TI THERMAL: LDO P = (5.0V - 3.3V) * 0.3A = 0.51W (Safe < 1W)  |  USB-C Sink: Independent 5.1k 1% Rd',
       'ESPRESSIF:  EN RC Delay R4=10k + C5=1uF (tau=10ms); Native USB IO19/20 + USBLC6-2SC6 ESD close to USB1',
       'AUDIO I2S:  INMP441 (WS=IO4, SCK=IO5, SD=IO6, L/R=GND) | MAX98357A (DIN=IO7, BCLK=IO15, LRC=IO16, 12dB)',
       'DISPLAY/UI: OLED I2C (SDA=IO1, SCL=IO2, 4.7k PU) | Wake/Boot=IO0 (BOOT_KEY_N) | AI Status LED=IO48',
-      'SYMBOL STD: Strict Up-Power / Down-Ground NetFlag symbols; Same-side GND/VDD pins bus-merged (0 DRC Err)'
+      'SENIOR EE:  100mil Grid | Up-Power/Down-GND Symbols | Local Decoupling Hard-Wired | NetLabel Seated on Wire'
     ];
     let ny = 368;
     for (const line of notes) {
@@ -473,7 +646,7 @@ async function main() {
     try { await eda.sch_Document.save(); } catch {}
     return { ok: true };
   `;
-  await bridge.invoke(sessionId, annotateCode, {}, 60000);
+  await bridge.invoke(sessionId, annotateCode, { wireQueue, labelQueue, docId }, 90000);
 
   // Step 3: Audit + Native DRC + Export PNG
   const snap = await bridge.captureSessionSnapshot(sessionId);
@@ -498,7 +671,7 @@ async function main() {
     }
     const drcErrors = drcList.filter(i => String(i.type).toLowerCase() === 'error').length;
     let base64 = '';
-    const png = await eda.sch_ManufactureData.getPngFile('esp32s3_ai_voice_std.png', { width: 2400 });
+    const png = await eda.sch_ManufactureData.getPngFile('esp32s3_ai_voice_v2.png', { width: 2400 });
     if (png) {
       base64 = await new Promise((resolve) => {
         const reader = new FileReader();

@@ -101,6 +101,33 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
     });
   }
 
+  // 3.5 IC / RF Module Display Value Sanity Check (catch LCSC library '2.4GHz' / generic value hiding real part number)
+  const genericIcValues: Array<{ designator: string; value: string; partName: string }> = [];
+  for (const comp of Object.values(graph.components)) {
+    if (comp.category !== 'ic') continue;
+    const val = (comp.value || '').trim();
+    const part = (comp.partName || '').trim();
+    if (val && part && /^(2\.4GHZ|5GHZ|BLUETOOTH|WIFI|MODULE|IC|MCU)$/i.test(val) && !/^(2\.4GHZ|5GHZ)$/i.test(part)) {
+      genericIcValues.push({ designator: comp.designator, value: val, partName: part });
+    }
+  }
+  if (genericIcValues.length > 0) {
+    penalty += Math.min(8, genericIcValues.length * 4);
+    styleFindings.push({
+      id: `STYLE-${styleFindings.length + 1}`,
+      ruleId: 'STYLE-IC-GENERIC-DISPLAY-NAME',
+      domain: 'schematic_readability',
+      severity: 'info',
+      title: `IC/模组图面显示值未体现真实型号：${genericIcValues.map((x) => `${x.designator}(显示 "${x.value}", 实际 ${x.partName})`).join(', ')}`,
+      designators: genericIcValues.map((x) => x.designator),
+      nets: [],
+      evidence: `部分立创标准库射频模组/IC 默认将“值”填为频段或品类（如 2.4GHz）且名称绑定为 ={值}，导致原理图图面看不出实际芯片型号，严重影响评审与 BOM 核对。`,
+      recommendation: `建议将 ${genericIcValues.map((x) => x.designator).join(', ')} 的图面显示名称修改为真实型号（如 ${genericIcValues.map((x) => x.partName).join(', ')}）或绑定为 ={制造商编号}。`,
+      autoFixable: false,
+      sourceEngine: 'deterministic'
+    });
+  }
+
   // 4. Auto-generated Cross-Vendor Engineering Notes (NVIDIA / Antmicro / Espressif / Nordic / RPi / ST)
   for (const comp of Object.values(graph.components)) {
     const txt = `${comp.partName} ${comp.value}`.toUpperCase();
