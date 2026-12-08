@@ -518,19 +518,20 @@ async function main() {
       const u3 = await addDev('C910544', 'U3', 1325, 545, 0);
       const u3LeftVdds = [];
       const u3LeftGnds = [];
+      const u3RightGnds = [];
       let u3SdModePin = null;
       for (const p of u3.pins) {
         const pn = String(p.pinName).toUpperCase();
         if (pn === 'DIN') await stubSignal(p, 'I2S_SPK_DIN', 50);
-        else if (pn === 'BCLK') await stubSignal(p, 'I2S_SPK_BCLK', 50);
-        else if (pn === 'LRCLK') await stubSignal(p, 'I2S_SPK_LRC', 50);
+        else if (pn === 'BCLK') await stubSignal(p, 'I2S_SPK_BCLK', 60);
+        else if (pn === 'LRCLK') await stubSignal(p, 'I2S_SPK_LRC', 60);
         else if (pn === 'SD_MODE#') u3SdModePin = p;
         else if (pn === 'OUTP') await stubSignal(p, 'SPK_OUTP', 40);
         else if (pn === 'OUTN') await stubSignal(p, 'SPK_OUTN', 40);
         else if (pn === 'VDD') u3LeftVdds.push(p);
         else if (pn === 'GAIN_SLOT' || pn === 'GND') {
           if (p.side === 'left') u3LeftGnds.push(p);
-          else await wireGroundSide(p, 20);
+          else u3RightGnds.push(p); // Sandwiched GND pins -> extend past all right-side signal labels & merge cleanly!
         } else if (pn === 'EP') {
           await wireGroundPin(p, 0, 20);
         } else {
@@ -538,6 +539,8 @@ async function main() {
         }
       }
       await wireBusToFlag(u3LeftGnds, 'Ground', 'GND', 10, 20, true);
+      // Right-side sandwiched GND pins (Pin 15 & Pin 11): pull out 80 units (clearing 60-unit BCLK/LRC labels!) and merge into ONE clean Ground symbol
+      await wireBusToFlag(u3RightGnds, 'Ground', 'GND', 80, 20, true);
 
       // Direct R5 (100k) pull-up wired straight into U3.SD_MODE# (cleanly spaced away from C9/C10!)
       const r5 = await addDev('C25803', 'R5', 1200, 600, 90);
