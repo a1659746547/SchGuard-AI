@@ -36,9 +36,27 @@ export interface VendorBenchmarkSummary {
   passedCases: number;
   totalCases: number;
   totalDurationMs: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+  estimatedCostRmb: number;
   reproCommand: string;
   cases: VendorCaseResult[];
 }
+
+/** Reference pricing in RMB per 1M tokens (approximate public list prices for cost-efficiency benchmarking) */
+const PROVIDER_PRICE_PER_1M_RMB: Record<string, { inRmb: number; outRmb: number }> = {
+  deepseek: { inRmb: 2.0, outRmb: 8.0 },
+  qwen: { inRmb: 0.8, outRmb: 2.0 },
+  glm: { inRmb: 1.0, outRmb: 4.0 },
+  kimi: { inRmb: 12.0, outRmb: 12.0 },
+  doubao: { inRmb: 0.8, outRmb: 2.0 },
+  minimax: { inRmb: 1.0, outRmb: 8.0 },
+  gemini: { inRmb: 1.1, outRmb: 4.4 },
+  claude: { inRmb: 21.0, outRmb: 105.0 },
+  openai: { inRmb: 2.9, outRmb: 11.6 },
+  mistral: { inRmb: 14.0, outRmb: 42.0 },
+  mock: { inRmb: 0, outRmb: 0 }
+};
 
 export interface MultiModelBenchmarkReport {
   tool: string;
@@ -75,6 +93,30 @@ export const DEFAULT_BENCHMARK_CASES: BenchmarkCase[] = [
       'MCU-MISSING-DECOUPLING'
     ],
     description: '覆盖 5V/3V3 多压域直连、I2C 缺上拉、UART TX-to-TX 冲突、MCU 缺去耦电容'
+  },
+  {
+    id: 'case4_esp32_ble_iot',
+    name: '案例4：ESP32-S3 + Nordic BLE 双 USB-C 物联网板（4类跨大厂坑）',
+    netlistPath: 'examples/case4_esp32_ble_iot/board.net',
+    expectedRuleIds: [
+      'PWR-MULTI-INPUT-BACKFEED',
+      'MCU-ESP-EN-RC-MISSING',
+      'USB-ESD-MISSING',
+      'XTAL-LOAD-CAP-MISSING'
+    ],
+    description: '覆盖双 USB-C 并联无防倒灌、ESP32 EN 缺 RC 延迟、USB D+/D- 缺 ESD、32MHz 无源晶振缺负载电容'
+  },
+  {
+    id: 'case5_stm32_sd_levelshift',
+    name: '案例5：STM32H7 + 电平转换 + 12V LDO + MicroSD 工业板（4类深水坑）',
+    netlistPath: 'examples/case5_stm32_sd_levelshift/board.net',
+    expectedRuleIds: [
+      'LEVEL-SHIFTER-RAIL-INVERTED',
+      'MCU-STM32-VCAP-MISSING',
+      'PWR-LDO-HIGH-DROPOUT-HEAT',
+      'SD-CARD-PULLUP-MISSING'
+    ],
+    description: '覆盖电平转换 VCCA>VCCB 反接、STM32 VCAP 缺低 ESR 电容、12V→3.3V LDO 高压差发热、MicroSD 缺上拉'
   }
 ];
 
@@ -119,6 +161,13 @@ export async function runMultiModelBenchmark(
     }
 
     const passedCases = caseResults.filter((c) => c.passed).length;
+    const totalPromptTokens = caseResults.reduce((acc, c) => acc + (c.promptTokens ?? 0), 0);
+    const totalCompletionTokens = caseResults.reduce((acc, c) => acc + (c.completionTokens ?? 0), 0);
+    const price = PROVIDER_PRICE_PER_1M_RMB[provider.preset.id] || { inRmb: 2.0, outRmb: 8.0 };
+    const estimatedCostRmb = Number(
+      ((totalPromptTokens / 1_000_000) * price.inRmb + (totalCompletionTokens / 1_000_000) * price.outRmb).toFixed(5)
+    );
+
     vendorSummaries.push({
       providerId: provider.preset.id,
       vendorName: provider.preset.vendorName,
@@ -127,6 +176,9 @@ export async function runMultiModelBenchmark(
       passedCases,
       totalCases: cases.length,
       totalDurationMs,
+      totalPromptTokens,
+      totalCompletionTokens,
+      estimatedCostRmb,
       reproCommand: `node dist/src/cli.js benchmark --providers ${provider.preset.id} --model ${provider.model}`,
       cases: caseResults
     });
@@ -134,7 +186,7 @@ export async function runMultiModelBenchmark(
 
   return {
     tool: 'SchGuard-AI',
-    version: '0.2.0',
+    version: '0.8.0',
     timestamp: new Date().toISOString(),
     totalVendorsTested: vendorSummaries.length,
     passedVendorsCount: vendorSummaries.filter((v) => v.allCasesPassed).length,
@@ -145,19 +197,23 @@ export async function runMultiModelBenchmark(
 
 export function renderBenchmarkMarkdown(report: MultiModelBenchmarkReport): string {
   const lines: string[] = [];
-  lines.push('# SchGuard-AI 多模型厂商横向兼容评测记录');
+  lines.push('# SchGuard-AI 多模型厂商横向兼容与成本效益评测记录');
   lines.push('');
   lines.push(`> 生成时间：\`${report.timestamp}\` · 工具版本：\`v${report.version}\` · 实测通过厂商：**${report.passedVendorsCount} / ${report.totalVendorsTested}**`);
   lines.push('');
-  lines.push('## 一、评测总表（同一作品版本 · 同一组测试样例）');
+  lines.push('## 一、评测总表（同一作品版本 · 同一组 4 大跨领域基准测试集）');
   lines.push('');
-  lines.push('| 厂商 | 模型名称及版本 | 通过样例 | LLM 新增语义发现 | 总耗时 (ms) | 状态 | 复现命令 |');
-  lines.push('| --- | --- | --- | --- | --- | --- | --- |');
+  lines.push('| 厂商 | 模型名称及版本 | 通过样例 | LLM 新增语义发现 | 总耗时 (ms) | Tokens (In/Out) | 估算成本 (RMB) | 状态 | 复现命令 |');
+  lines.push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const v of report.vendors) {
     const llmAdded = v.cases.reduce((acc, c) => acc + c.llmFindingsAdded, 0);
     const status = v.allCasesPassed ? '✅ PASS' : '❌ FAIL';
+    const tokStr = v.totalPromptTokens + v.totalCompletionTokens > 0
+      ? `${v.totalPromptTokens}/${v.totalCompletionTokens}`
+      : '-';
+    const costStr = v.estimatedCostRmb > 0 ? `¥${v.estimatedCostRmb.toFixed(4)}` : '¥0.0000';
     lines.push(
-      `| ${v.vendorName} | \`${v.model}\` | ${v.passedCases}/${v.totalCases} | +${llmAdded} | ${v.totalDurationMs} | ${status} | \`${v.reproCommand}\` |`
+      `| ${v.vendorName} | \`${v.model}\` | ${v.passedCases}/${v.totalCases} | +${llmAdded} | ${v.totalDurationMs} | ${tokStr} | ${costStr} | ${status} | \`${v.reproCommand}\` |`
     );
   }
   lines.push('');

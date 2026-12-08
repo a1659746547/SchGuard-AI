@@ -61,9 +61,10 @@ test('Multi-model benchmark runner evaluates cases and formats reproducible Mark
   const bench = await runMultiModelBenchmark([mockProvider], DEFAULT_BENCHMARK_CASES, process.cwd());
   assert.equal(bench.totalVendorsTested, 1);
   assert.equal(bench.passedVendorsCount, 1);
-  assert.equal(bench.vendors[0].passedCases, 2);
+  assert.equal(bench.vendors[0].passedCases, 4);
 
   const md = renderBenchmarkMarkdown(bench);
-  assert.ok(md.includes('多模型厂商横向兼容评测记录'));
+  assert.ok(md.includes('多模型厂商横向兼容'));
+  assert.ok(md.includes('估算成本 (RMB)'));
   assert.ok(md.includes('✅ PASS'));
 });
