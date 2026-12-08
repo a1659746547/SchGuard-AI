@@ -928,7 +928,7 @@ function checkUsbSeriesResistors(graph: SemanticGraph, findings: ReviewFinding[]
     for (const pin of net.pins) {
       const comp = graph.components[pin.designator];
       if (!comp || comp.category !== 'resistor') continue;
-      const ohms = comp.parsedValueOhms;
+      const ohms = comp.resistanceOhms;
       if (ohms !== undefined && ohms > 68) {
         findings.push({
           id: `USB-SERIES-R-HIGH-${comp.designator}`,
