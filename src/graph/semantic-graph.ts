@@ -119,8 +119,8 @@ export function buildSemanticGraph(netlist: ParsedNetlist, projectName?: string)
   for (const comp of Object.values(components)) {
     if (comp.category !== 'ic') continue;
     const text = `${comp.partName} ${comp.value}`.toUpperCase();
-    const isCharger = /\b(TP4056|TP4057|BQ24|IP5306|MCP73831)\b/.test(text);
-    const isRegulator = /\b(AMS1117|LM1117|ME6211|XC6206|RT9013|RT9193|HT7333|SY8089|MP1584|TPS54|TPS63|LM2596|XL4015|ETA3410)\b/.test(text);
+    const isCharger = /\b(TP4056|TP4057|BQ24|IP5306|MCP73831)/.test(text);
+    const isRegulator = /\b(AMS1117|LM1117|ME6211|XC6206|RT9013|RT9193|HT7333|SY8089|MP1584|TPS54|TPS63|LM2596|XL4015|ETA3410)/.test(text);
     if (!isCharger && !isRegulator) continue;
 
     // Inspect pin names across nets to find input rail and output rail

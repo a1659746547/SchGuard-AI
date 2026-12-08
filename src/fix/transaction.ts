@@ -29,6 +29,7 @@ export interface UndoJournal {
   createdLabelIds: string[];
   createdFlagIds: string[];
   removedComponents: SnapshotComponentState[];
+  removedWires?: Array<{ line: number[][]; net?: string; labelPos?: number[] }>;
   appliedOpIds: string[];
 }
 

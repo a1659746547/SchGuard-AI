@@ -99,9 +99,9 @@ node scripts/e2e-live-demo.mjs
 
 ## 真机闭环实测对比（嘉立创 EDA 专业版 v4.1.117）
 
-在原生严格 DRC 返回 **0 Error** 的情况下，`SchGuard-AI` 自动检出全部 4 项打板变砖级致命缺陷（`USB1.CC1/CC2` 缺 `5.1kΩ` 下拉、`C5` 误绑 `F0805` 保险丝、`LED1` 阳阴极反接），经事务化引擎自动写回后达成 **Critical `4 → 0` · 原生严格 DRC `0 Error / 0 Warning`**：
+在原生严格 DRC 返回 **0 Error** 的情况下，`SchGuard-AI` 自动检出全部 **5 项打板变砖级致命缺陷**（`USB1.CC1/CC2` 缺 `5.1kΩ` 下拉、`U2` 单节 3.7V 锂电直驱最低 4.5V `NE555P` 欠压、`C5` 误绑 `F0805` 保险丝、`LED1` 阳阴极反接），先通过模拟冲突验证 **100% 无损原子回滚**（含宽符号修剪导线与级联 `NetLabel` 完整还原），再经事务化引擎自动写回后达成 **Critical `5 → 0` · 审图总发现 `0` · 原生严格 DRC `0 Error / 0 Warning`**：
 
-| 修复前（原生 DRC 放行 4 项致命硬伤） | 修复后（SchGuard-AI 自动补 5.1k 下拉 / 换真电容 / 翻转 LED） |
+| 修复前（原生 DRC 放行 5 项致命硬伤，含 NE555P 欠压） | 修复后（自动补 5.1k 下拉 / NE555→TLC555 修剪重连 / 换真电容 / 翻转 LED） |
 | --- | --- |
 | ![修复前原理图](./docs/assets/e2e-before.png) | ![修复后原理图](./docs/assets/e2e-after.png) |
 

@@ -10,14 +10,14 @@ interface IcVoltageSpec {
 
 const IC_VOLTAGE_SPECS: IcVoltageSpec[] = [
   {
-    pattern: /\b(NE555|NA555|SA555|SE555|LM555)\b/i,
+    pattern: /\b(NE555|NA555|SA555|SE555|LM555)/i,
     label: 'NE555/LM555 双极型定时器',
     minV: 4.5,
     maxV: 16.0,
     replacementHint: '单节锂电 (3.0~4.2V) 场景请替换为 2V~15V CMOS 版本（如 TLC555QDRG4 / ICM7555）'
   },
   {
-    pattern: /\b(TLC555|LMC555|ICM7555)\b/i,
+    pattern: /\b(TLC555|LMC555|ICM7555)/i,
     label: 'TLC555/ICM7555 CMOS 定时器',
     minV: 2.0,
     maxV: 15.0
@@ -202,8 +202,8 @@ function checkIcSupplyCompatibility(graph: SemanticGraph, findings: ReviewFindin
         nets: [rail.netName],
         evidence: `${spec.label} 标称最低工作电压为 ${spec.minV}V，但电源树推导其供电网络 ${rail.netName} 标称电压仅 ${rail.nominalVoltageV}V（范围 ${rail.minVoltageV}V~${rail.maxVoltageV}V${rail.upstreamRail ? `，上游来自 ${rail.upstreamRail}` : ''}），实板将无法可靠起振或工作。`,
         recommendation: spec.replacementHint || `请提升 ${rail.netName} 供电电压至 ≥${spec.minV}V，或更换支持低压工作的替代型号。`,
-        autoFixable: /\b(NE555|LM555)\b/i.test(idText),
-        suggestedPatch: /\b(NE555|LM555)\b/i.test(idText)
+        autoFixable: /\b(NE555|NA555|SA555|SE555|LM555)/i.test(idText),
+        suggestedPatch: /\b(NE555|NA555|SA555|SE555|LM555)/i.test(idText)
           ? { action: 'REPLACE_COMPONENT', params: { designator: comp.designator, targetLcscId: 'C7707', targetName: 'TLC555QDRG4' } }
           : undefined
       });

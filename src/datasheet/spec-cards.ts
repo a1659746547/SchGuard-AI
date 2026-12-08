@@ -15,7 +15,7 @@ export interface DatasheetSpecCard {
 export const BUILTIN_SPEC_CARDS: DatasheetSpecCard[] = [
   {
     id: 'NE555_BIPOLAR',
-    matchPattern: /\b(NE555|NA555|SA555|SE555|LM555)\b/i,
+    matchPattern: /\b(NE555|NA555|SA555|SE555|LM555)/i,
     displayName: 'NE555 / LM555 双极型定时器',
     category: 'Timer IC',
     supplyMinV: 4.5,
@@ -26,7 +26,7 @@ export const BUILTIN_SPEC_CARDS: DatasheetSpecCard[] = [
   },
   {
     id: 'TLC555_CMOS',
-    matchPattern: /\b(TLC555|LMC555|ICM7555)\b/i,
+    matchPattern: /\b(TLC555|LMC555|ICM7555)/i,
     displayName: 'TLC555 / ICM7555 低压 CMOS 定时器',
     category: 'Timer IC',
     supplyMinV: 2.0,

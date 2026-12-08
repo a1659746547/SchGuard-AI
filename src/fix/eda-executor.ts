@@ -116,6 +116,7 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
         createdLabelIds: [],
         createdFlagIds: [],
         removedComponents: [],
+        removedWires: [],
         appliedOpIds: []
       };
 
@@ -358,6 +359,7 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
             // Pin-alignment rewiring for REPLACE_COMPONENT when new symbol has shifted pin coordinates
             if (op.action === 'REPLACE_COMPONENT' && Object.keys(oldPinMap).length > 0) {
               const newGeo = await eda.sch_SourcePin.getGeometry({ ...identity, primitiveId: newPid });
+              const canvasWires = (await eda.sch_PrimitiveWire.getAll()) || [];
               if (newGeo.ok && Array.isArray(newGeo.value)) {
                 for (const np of newGeo.value) {
                   const pNum = String(np.pinNumber);
@@ -377,8 +379,45 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
                     continue;
                   }
                   if (opPin && (Math.abs(opPin.x - np.x) >= 1 || Math.abs(opPin.y - np.y) >= 1)) {
-                    // If same row or column, bridge directly to old pin endpoint; otherwise add clean stub + net label
-                    if (Math.abs(opPin.y - np.y) < 1 || Math.abs(opPin.x - np.x) < 1) {
+                    const expandedOutward =
+                      (np.side === 'left' && np.x < opPin.x) ||
+                      (np.side === 'right' && np.x > opPin.x) ||
+                      (np.side === 'top' && np.y > opPin.y) ||
+                      (np.side === 'bottom' && np.y < opPin.y);
+
+                    if (expandedOutward && (Math.abs(opPin.y - np.y) < 1 || Math.abs(opPin.x - np.x) < 1)) {
+                      // New wider symbol overlaps old wire stub: trim old wire segment to start from new pin
+                      let trimmed = false;
+                      for (const cw of canvasWires) {
+                        const wid = cw.getState_PrimitiveId ? cw.getState_PrimitiveId() : cw.primitiveId;
+                        const line = cw.getState_Line ? cw.getState_Line() : cw.line;
+                        const flat = Array.isArray(line) ? line.flat() : [];
+                        if (flat.length === 4) {
+                          const [x1, y1, x2, y2] = flat;
+                          const hitStart = Math.abs(x1 - opPin.x) < 1 && Math.abs(y1 - opPin.y) < 1;
+                          const hitEnd = Math.abs(x2 - opPin.x) < 1 && Math.abs(y2 - opPin.y) < 1;
+                          if (hitStart || hitEnd) {
+                            const ox = hitStart ? x2 : x1;
+                            const oy = hitStart ? y2 : y1;
+                            journal.removedWires.push({ line: [[x1, y1], [x2, y2]], net: oldNet, labelPos: [ox, oy] });
+                            try { await eda.sch_SourcePrimitiveWire.remove({ ...identity, primitiveId: wid }); } catch (e) {}
+                            if (Math.abs(np.x - ox) >= 1 || Math.abs(np.y - oy) >= 1) {
+                              await addWire([[np.x, np.y], [ox, oy]]);
+                              // Removing the host wire cascades-deletes its attached NetLabel; re-attach it at outer endpoint
+                              if (oldNet && !oldNet.startsWith('$')) {
+                                await addLabel(oldNet, ox, oy);
+                              }
+                            }
+                            trimmed = true;
+                            break;
+                          }
+                        }
+                      }
+                      if (!trimmed) {
+                        await addWire([[np.x, np.y], [opPin.x, opPin.y]]);
+                      }
+                    } else if (Math.abs(opPin.y - np.y) < 1 || Math.abs(opPin.x - np.x) < 1) {
+                      // New narrower symbol: bridge cleanly to old pin endpoint
                       await addWire([[np.x, np.y], [opPin.x, opPin.y]]);
                     } else {
                       const dx = np.side === 'left' ? -25 : np.side === 'right' ? 25 : 0;
@@ -467,6 +506,19 @@ export class EdaSessionFixDriver implements FixExecutionDriver {
           rotation: orig.rotation,
           mirror: orig.mirror
         });
+      }
+      for (const oldW of (journal.removedWires || []).slice().reverse()) {
+        try {
+          await eda.sch_SourcePrimitiveWire.add({ ...identity, line: oldW.line });
+          if (oldW.net && !oldW.net.startsWith('$') && Array.isArray(oldW.labelPos)) {
+            await eda.sch_SourcePrimitiveAttribute.addNetLabel({
+              ...identity,
+              net: oldW.net,
+              x: oldW.labelPos[0],
+              y: oldW.labelPos[1]
+            });
+          }
+        } catch (e) {}
       }
 
       await new Promise(r => setTimeout(r, 2000));
