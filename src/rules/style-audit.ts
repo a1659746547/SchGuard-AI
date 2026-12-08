@@ -108,12 +108,26 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
       designNotes.push(`[${comp.designator} TP4056] Charging Current: I_CHG = 1200V / R_PROG; Tie EPAD to GND thermal plane.`);
     } else if (/FUSB302/.test(txt)) {
       designNotes.push(`[${comp.designator} FUSB302B] I2CADDR: 7'h22; Place 2.2k-10k pull-ups on SDA/SCL.`);
-    } else if (/AMS1117/.test(txt)) {
-      designNotes.push(`[${comp.designator} AMS1117] Dropout ~1.2V (VIN >= VOUT + 1.2V); Place 10uF-22uF close to VOUT.`);
+    } else if (/AMS1117|LD1117|TPS74801/.test(txt)) {
+      designNotes.push(
+        `[${comp.designator} Linear LDO] Dropout check & Thermal Budget: P = (VIN - VOUT) * I_LOAD, ΔT = P * RθJA (TI BeagleBone P32 ref).`
+      );
     } else if (/ME6211|SGM2212|RT9013/.test(txt)) {
       designNotes.push(`[${comp.designator} Low-Dropout LDO] Dropout <0.25V; Place 1uF-10uF ceramic caps close to VIN & VOUT (Espressif ref).`);
     } else if (/TLV62569|SY8089|MP1584|TPS5430/.test(txt)) {
       designNotes.push(`[${comp.designator} DC-DC Buck] V_OUT = 0.6V * (1 + R_FB_H / R_FB_L); Keep SW loop tight & annotate I_MAX (Antmicro/Espressif ref).`);
+    } else if (/XC9236|XC9131/.test(txt)) {
+      designNotes.push(
+        `[${comp.designator} Nordic DC-DC] V_OUT = V_REF * (R_FB1 + R_FB2) / R_FB2 (XC9236 VREF=0.8V; XC9131 VREF=0.5V; Nordic DK P6 ref).`
+      );
+    } else if (/SY6280|SGM2576/.test(txt)) {
+      designNotes.push(`[${comp.designator} Current-Limit Switch] I_LIM(A) = 6800 / R_SET(Ω); Place 100uF bulk cap on VOUT (Radxa ROCK 5B P23 ref).`);
+    } else if (/TPS2121/.test(txt)) {
+      designNotes.push(`[${comp.designator} TPS2121] Priority Power MUX auto-switchover; Verify PR1/CP2 threshold & ILM current limit (Google Coral P4 ref).`);
+    } else if (/MAX40200/.test(txt)) {
+      designNotes.push(`[${comp.designator} MAX40200] Ultra-low-drop Ideal Diode backfeed protection (1.5V-5.5V; Google Coral P5 ref).`);
+    } else if (/TXS010|TXB010|UM3204|RS010|NLSX4378|SN74AXC/.test(txt)) {
+      designNotes.push(`[${comp.designator} Level Shifter] STRICT RAIL ORDER: VCCA/VL <= VCCB/VCC; 100nF decoupling on both rails (Radxa/TI/Coral ref).`);
     } else if (/TLC555|NE555/.test(txt)) {
       designNotes.push(`[${comp.designator} 555 Timer] CMOS 50% Duty Cycle: T ≈ 1.4 * R * C; Place 100nF on CONT & VDD.`);
     } else if (/TYPE-C|USB[-_]?C/.test(txt)) {
@@ -121,11 +135,15 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
     } else if (/ESP32/.test(txt)) {
       designNotes.push(`[${comp.designator} ESP32] CHIP_PU/EN RC delay: 10kΩ pull-up + 1uF to GND; 3V3 >= 500mA; add DTR/RTS Auto-Program truth table (Espressif ref).`);
     } else if (/NRF5[234]/.test(txt)) {
-      designNotes.push(`[${comp.designator} Nordic BLE] 50Ω RF trace + π-matching network; 32MHz/32.768kHz load caps; 0Ω VDD jumper for uA power profiling (Nordic ref).`);
+      designNotes.push(
+        `[${comp.designator} Nordic BLE] 50Ω RF + π-matching; 32MHz/32.768kHz 12pF load caps; SB jumper for uA power profiling; 49.9Ω on unused RF (Nordic DK ref).`
+      );
     } else if (/STM32/.test(txt)) {
-      designNotes.push(`[${comp.designator} STM32] 100nF per VDD/VSS pair + 4.7uF bulk; NRST 100nF; BOOT0 10kΩ pulldown (ST ref).`);
-    } else if (/AO3401|1N5819|TPS2051/.test(txt)) {
-      designNotes.push(`[${comp.designator} Power Protection] Backfeed / Ideal Diode / Current Limit protection on VBUS path (Espressif/RPi ref).`);
+      designNotes.push(
+        `[${comp.designator} STM32] 100nF per VDD/VSS + 4.7uF bulk; VCAP=2.2uF Low-ESR (<600mΩ) to GND (NEVER tie to 3V3); NRST 100nF; BOOT0 10kΩ pulldown (ST MB1248 ref).`
+      );
+    } else if (/AO3401|1N5819|TPS2051|NSR0620|TCK106/.test(txt)) {
+      designNotes.push(`[${comp.designator} Power Protection] Backfeed / Ideal Diode / Load Switch isolation on power rail (Espressif/RPi/Nordic ref).`);
     }
   }
 

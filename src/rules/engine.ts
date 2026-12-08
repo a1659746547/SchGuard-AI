@@ -455,7 +455,7 @@ function checkCrossVoltageDomainSignals(graph: SemanticGraph, findings: ReviewFi
       const comp = graph.components[pin.designator];
       if (!comp || comp.category !== 'ic') continue;
       // Skip explicit level shifters / optocouplers / isolators
-      if (/TXS010|TXB010|SN74LVC|74HCT|ADUM|PC817|ISO/i.test(`${comp.partName} ${comp.value}`)) continue;
+      if (/TXS010|TXB010|UM3204|RS010|NLSX4378|SN74AXC|SN74LVC|74HCT|ADUM|PC817|ISO/i.test(`${comp.partName} ${comp.value}`)) continue;
       const vDom = graph.componentVoltages[comp.designator];
       if (!vDom) continue;
       icParticipants.push({
@@ -625,7 +625,7 @@ function checkMultiPowerInputBackfeed(graph: SemanticGraph, findings: ReviewFind
 }
 
 function checkUsbDataEsdProtection(graph: SemanticGraph, findings: ReviewFinding[]) {
-  const esdPattern = /(ESD|TVS|LESD|USBLC|SR05|SMF05|PESD|TPD2E|TPD4E|NUP2105|BSDFN)/i;
+  const esdPattern = /(ESD|TVS|LESD|USBLC|PRTR5V|ECMF02|EMIF06|SR05|SMF05|PESD|TPD1E|TPD2E|TPD4E|NUP2105|BSDFN)/i;
   for (const comp of Object.values(graph.components)) {
     const txt = `${comp.partName} ${comp.value} ${comp.footprint}`.toUpperCase();
     const isUsb = comp.category === 'usbc' || (comp.category === 'connector' && /USB/i.test(txt));
@@ -722,6 +722,174 @@ function checkCrystalLoadCaps(graph: SemanticGraph, findings: ReviewFinding[]) {
   }
 }
 
+function checkLevelShifterRailOrder(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const shifterPattern = /\b(TXS010[248]|TXB010[48]|UM3204|RS010[24]|NLSX4378|SN74AXC)/i;
+  for (const comp of Object.values(graph.components)) {
+    if (comp.category !== 'ic') continue;
+    if (!shifterPattern.test(`${comp.partName} ${comp.value}`)) continue;
+
+    const lowSidePins = findPinsByNamePattern(graph, comp.designator, /^(VCCA|VL|VCCA1|VCCA2)$/i);
+    const highSidePins = findPinsByNamePattern(graph, comp.designator, /^(VCCB|VCC|VCCB1|VCCB2)$/i);
+    if (lowSidePins.length === 0 || highSidePins.length === 0) continue;
+
+    const lowRail = getRailByName(graph, lowSidePins[0].netName);
+    const highRail = getRailByName(graph, highSidePins[0].netName);
+    if (!lowRail || !highRail || lowRail.nominalVoltageV === null || highRail.nominalVoltageV === null) continue;
+
+    if (lowRail.nominalVoltageV > highRail.nominalVoltageV + 0.1) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'LEVEL-SHIFTER-RAIL-INVERTED',
+        domain: 'power_voltage',
+        severity: 'critical',
+        title: `电平转换器 ${comp.designator} (${comp.partName}) 高低压电源轨接反：${lowSidePins[0].pinName}(${lowRail.netName}=${lowRail.nominalVoltageV}V) > ${highSidePins[0].pinName}(${highRail.netName}=${highRail.nominalVoltageV}V)`,
+        designators: [comp.designator],
+        nets: [lowRail.netName, highRail.netName],
+        evidence: `参考 Radxa ROCK 5B (P5/P15 UM3204H 显式标注 VCCA≤VCCB)、TI BeagleBone AI-64 (P23 TXS0104E) 与 Google Coral (P8/P15 NLSX4378 VL≤VCC) 规范，双向自动电平转换器必须严格满足低压侧 ${lowSidePins[0].pinName} ≤ 高压侧 ${highSidePins[0].pinName}。当前 ${lowRail.nominalVoltageV}V > ${highRail.nominalVoltageV}V 将导致内部体二极管导通、总线锁死甚至烧毁低压 SoC 引脚。`,
+        recommendation: `将 ${comp.designator} 的 ${lowSidePins[0].pinName} 改接至低压轨 ${highRail.netName} (${highRail.nominalVoltageV}V)，${highSidePins[0].pinName} 改接至高压轨 ${lowRail.netName} (${lowRail.nominalVoltageV}V)，并同步对调 A/B 两侧信号线。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
+function checkStm32VcapPin(graph: SemanticGraph, findings: ReviewFinding[]) {
+  for (const comp of Object.values(graph.components)) {
+    if (comp.category !== 'ic') continue;
+    if (!/\bSTM32/i.test(`${comp.partName} ${comp.value}`)) continue;
+
+    const vcapPins = findPinsByNamePattern(graph, comp.designator, /^VCAP\d*$/i);
+    if (vcapPins.length === 0) continue;
+
+    for (const vcap of vcapPins) {
+      const net = graph.nets[vcap.netName];
+      if (!net) continue;
+
+      const rail = getRailByName(graph, vcap.netName);
+      if (rail && rail.nominalVoltageV !== null && rail.nominalVoltageV >= 1.5) {
+        findings.push({
+          id: `F-${findings.length + 1}`,
+          ruleId: 'MCU-STM32-VCAP-MISSING',
+          domain: 'mcu_minimal_system',
+          severity: 'critical',
+          title: `STM32 (${comp.designator}) 的 ${vcap.pinName} 内核稳压引脚误接电源轨 ${vcap.netName} (${rail.nominalVoltageV}V)`,
+          designators: [comp.designator],
+          nets: [vcap.netName],
+          evidence: `参考 ST 官方 STM32H747I-DISCO (MB1248 P4/P16) 原理图规范，${vcap.pinName} 是内部 1.2V LDO 稳压输出退耦端，严禁直接短接至 ${vcap.netName} (${rail.nominalVoltageV}V) 外部供电轨，上电将直接击穿内核。`,
+          recommendation: `立即断开 ${comp.designator}.${vcap.pinName} 与 ${vcap.netName} 的连接，改接一颗 2.2µF 低 ESR (<600mΩ) 陶瓷电容到 GND。`,
+          autoFixable: false
+        });
+        continue;
+      }
+
+      let hasCapToGnd = false;
+      for (const peer of net.pins) {
+        if (peer.designator === comp.designator) continue;
+        const peerComp = graph.components[peer.designator];
+        if (!peerComp || peerComp.category !== 'capacitor') continue;
+        const otherNets = Object.values(graph.componentNets[peerComp.designator] || {}).filter((n) => n !== vcap.netName);
+        if (otherNets.some((n) => isGroundNet(graph, n))) {
+          hasCapToGnd = true;
+          break;
+        }
+      }
+
+      if (!hasCapToGnd) {
+        findings.push({
+          id: `F-${findings.length + 1}`,
+          ruleId: 'MCU-STM32-VCAP-MISSING',
+          domain: 'mcu_minimal_system',
+          severity: 'critical',
+          title: `STM32 (${comp.designator}) 的 ${vcap.pinName} 引脚缺少对地低 ESR 退耦电容`,
+          designators: [comp.designator],
+          nets: [vcap.netName],
+          evidence: `参考 ST 官方 STM32H747I-DISCO (MB1248 P4 & P16 明确标注 Ceramic capacitor Low ESR <600m ohm, 2.2uF)，${comp.designator}.${vcap.pinName}（网络 ${vcap.netName}）未检测到对地滤波电容，将导致内部内核稳压器振荡、MCU 无法起振或随机复位。`,
+          recommendation: `紧贴 ${comp.designator}.${vcap.pinName} 补接一颗 2.2µF 低 ESR (<600mΩ) X7R/X5R 陶瓷电容至 GND。`,
+          autoFixable: false
+        });
+      }
+    }
+  }
+}
+
+function checkLdoHighDropoutThermal(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const ldoPattern = /\b(AMS1117|LD1117|LM1117|ME6211|TPS74801|LDK120|XC6206|SGM2212|RT9013)/i;
+  for (const comp of Object.values(graph.components)) {
+    if (comp.category !== 'ic') continue;
+    if (!ldoPattern.test(`${comp.partName} ${comp.value}`)) continue;
+
+    const inPins = findPinsByNamePattern(graph, comp.designator, /^(VIN|IN|VDD_IN|VI)$/i);
+    const outPins = findPinsByNamePattern(graph, comp.designator, /^(VOUT|OUT|VO)$/i);
+    if (inPins.length === 0 || outPins.length === 0) continue;
+
+    const inRail = getRailByName(graph, inPins[0].netName);
+    const outRail = getRailByName(graph, outPins[0].netName);
+    if (!inRail || !outRail || inRail.nominalVoltageV === null || outRail.nominalVoltageV === null) continue;
+
+    const dropoutV = Number((inRail.nominalVoltageV - outRail.nominalVoltageV).toFixed(2));
+    if (dropoutV >= 4.0) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'PWR-LDO-HIGH-DROPOUT-HEAT',
+        domain: 'power_voltage',
+        severity: 'warning',
+        title: `LDO 芯片 ${comp.designator} (${comp.partName}) 压差过高（${inRail.nominalVoltageV}V → ${outRail.nominalVoltageV}V，ΔV=${dropoutV}V），存在严重发热风险`,
+        designators: [comp.designator],
+        nets: [inRail.netName, outRail.netName],
+        evidence: `参考 TI BeagleBone AI-64 (P32 TPS74801 热耗校核规范)：线性稳压器功耗 P = (VIN - VOUT) × I_LOAD = ${dropoutV}V × I_LOAD，温升 ΔT = P × RθJA。在 ${dropoutV}V 压差下，仅 200mA 负载即可产生 ${(dropoutV * 0.2).toFixed(2)}W 热量，极易触发热关断或烤焦 PCB。`,
+        recommendation: `若负载电流 >100mA，请将 ${comp.designator} 替换为高效率同步降压 DC-DC（如 MP1584 / TPS5430 / TLV62569），或在原理图旁标注最大允许电流与散热铺铜面积。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
+function checkSdCardPullups(graph: SemanticGraph, findings: ReviewFinding[]) {
+  for (const comp of Object.values(graph.components)) {
+    const txt = `${comp.partName} ${comp.value} ${comp.footprint}`.toUpperCase();
+    const isSdSocket =
+      (comp.category === 'connector' || comp.category === 'ic' || comp.category === 'unknown') &&
+      /(MICRO[-_]?SD|TF[-_]?CARD|SD[-_]?CARD|SD[-_]?SLOT|SDMMC|TFCARD)/i.test(txt);
+    if (!isSdSocket) continue;
+
+    const sdSigPins = findPinsByNamePattern(graph, comp.designator, /^(CMD|DAT0|DAT1|DAT2|DAT3|SD_CMD|SD_D[0-3])$/i);
+    if (sdSigPins.length === 0) continue;
+
+    const activeNets = new Set<string>();
+    let pulledUpCount = 0;
+
+    for (const sp of sdSigPins) {
+      const net = graph.nets[sp.netName];
+      if (!net || net.pins.length < 2) continue;
+      activeNets.add(sp.netName);
+
+      const hasPullup = net.pins.some((peer) => {
+        if (peer.designator === comp.designator) return false;
+        const peerComp = graph.components[peer.designator];
+        if (!peerComp || peerComp.category !== 'resistor') return false;
+        const otherNets = Object.values(graph.componentNets[peerComp.designator] || {}).filter((n) => n !== sp.netName);
+        return otherNets.some((n) => Boolean(getRailByName(graph, n)));
+      });
+      if (hasPullup) pulledUpCount++;
+    }
+
+    if (activeNets.size > 0 && pulledUpCount === 0) {
+      findings.push({
+        id: `F-${findings.length + 1}`,
+        ruleId: 'SD-CARD-PULLUP-MISSING',
+        domain: 'bus_protocol',
+        severity: 'warning',
+        title: `MicroSD / TF 卡座 ${comp.designator} 信号线（${Array.from(activeNets).join(', ')}）缺少上拉电阻`,
+        designators: [comp.designator],
+        nets: Array.from(activeNets),
+        evidence: `参考乐鑫 ESP32-P4 (51kΩ)、ST STM32H747I (P10 47kΩ+EMIF06)、TI BeagleBone (P20 47kΩ+33Ω) 与 Radxa ROCK 5B (P26 10kΩ+22Ω) 规范，SD/TF 卡的 CMD 与 DAT0~DAT3 线均需上拉电阻至 SDIO 电源域，当前未检测到任何上拉电阻，极易导致读卡初始化/挂载失败。`,
+        recommendation: `为 ${comp.designator} 的 ${Array.from(activeNets).join('、')} 各补接一颗 10kΩ~47kΩ 上拉电阻至对应 3.3V/1.8V SDIO 供电轨，并建议紧贴卡座加低容 ESD。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
 function checkMissingMetadata(graph: SemanticGraph, findings: ReviewFinding[]) {
   if (graph.missingParamComponents.length === 0) return;
   findings.push({
@@ -751,12 +919,16 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkI2cPullups(graph, findings);
   checkUartCrossover(graph, findings);
   checkCrossVoltageDomainSignals(graph, findings);
+  checkLevelShifterRailOrder(graph, findings);
+  checkLdoHighDropoutThermal(graph, findings);
+  checkSdCardPullups(graph, findings);
   checkMcuDecoupling(graph, findings);
+  checkStm32VcapPin(graph, findings);
   checkEsp32EnRcDelay(graph, findings);
   checkCrystalLoadCaps(graph, findings);
   checkMissingMetadata(graph, findings);
 
-  // Enterprise readability & NVIDIA-style schematic standards audit (score + design notes + optional style tips)
+  // Enterprise readability & 8-vendor schematic standards audit (score + design notes + optional style tips)
   const styleAudit = runEnterpriseStyleAudit(graph);
 
   const counts = {
@@ -768,7 +940,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '0.6.0',
+    version: '0.7.0',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {

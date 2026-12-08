@@ -39,21 +39,25 @@ description: >-
 
 ---
 
-## AI 绘图与改图必须遵守的「跨 8 大厂原理图 12 条铁律」
+## AI 绘图与改图必须遵守的「跨 8 大厂原理图 16 条铁律」
 
-> 融合 **NVIDIA (`P3768-A04` / Antmicro)、乐鑫 (`ESP32-S3-DevKitC` / `ESP32-P4`)、ST (`STM32H747I-DISCO`)、Nordic (`nRF52840/5340-DK`)、树莓派 (`CM4IO/CM5IO`)、TI (`BeagleBone AI-64`)、Google Coral、Radxa (`ROCK 5B`)** 官方参考设计提炼。
+> 融合 **NVIDIA (`P3768-A04` / Antmicro)、乐鑫 (`ESP32-S3-DevKitC` / `ESP32-P4`)、ST (`STM32H747I-DISCO` 16p)、Nordic (`nRF52840/5340-DK` 12p)、树莓派 (`CM4IO/CM5IO`)、TI (`BeagleBone AI-64` 32p)、Google Coral (`Dev Board Mini` 19p)、Radxa (`ROCK 5B` 32p)** 全部 8 家大厂原版原理图逐页实读提炼。
 
 当你（AI Agent）在嘉立创 EDA 中新建或重构原理图时，务必严格遵循以下工业规范，彻底告别“元件乱堆、满屏飞线、看不懂、打板变砖”：
 
-1. **先架构、后电路（顶层三件套）**：复杂多页工程须具备目录（TOC）、系统功能框图（Block Diagram）与多级电源拓扑图（Power Topology）；单页工程也必须在右上角放置 **POWER TOPOLOGY & DESIGN NOTES** 注释框。
+1. **先架构、后电路（顶层三件套）**：复杂多页工程须具备目录（TOC）、变更记录（Revision History）、系统框图（Block Diagram）与电源拓扑图（Power Topology / PDN）；单页工程也必须在右上角放置 **POWER TOPOLOGY & DESIGN NOTES** 注释框。
 2. **左进右出、上正下地**：信号与能量主干严格遵循**从左到右**流向（输入接口/Type-C 在左 → 电源转换/主控在中 → 输出驱动/外设在右）；电源符号一律朝上，GND 地符号一律朝下。
-3. **虚线功能分区框 + 醒目模块标题**：按功能域（USB-C 输入、充电管理、DCDC/LDO、MCU 最小系统、I2C 上拉阵、去耦电容阵、状态指示灯、自动修复区）使用**虚线矩形框（`lineType: 1`）**清晰隔离，相邻虚线框保留清洁间距、严禁重叠，并在框顶标注大号粗体模块标题。
+3. **虚线功能分区框 + 分级批注图例**：按功能域使用**虚线矩形框（`lineType: 1`）**清晰隔离，严禁重叠；参考 ST 4 色图例（蓝=说明、青=丝印、红=警告、黄=Layout 约束）与 TI 三类批注（`Review Note` / `Layout Note` / `PCB Note`），关键防护器件标注红框警示（如 Radxa `DO NOT DELETE TVS`）。
 4. **电源网名必须带电压语义与载流标注**：禁止笼统裸用 `VCC` / `VDD`；统一采用 `VBUS_5V`、`VDD_5V_SYS`、`VDD_3V3_SYS`、`VDD_1V8`、`VBAT_3V7` 等自解释命名，并在电源输出端标注额定电流（如 `5V @ 3A`、`3V3 2A Max`）。
-5. **低有效与差分对统一命名**：低有效使能/复位/中断/开漏信号统一以 `_N`、`*` 或 `#` 结尾（如 `SYS_RST*`、`PHY_RSTN`、`CHRG#`）；高速差分线严格成对命名（`_DP/_DN`、`_P/_N`、`+/-`）并注明阻抗（90Ω USB / 100Ω MIPI·ETH）。
-6. **短线 + 语义网标替代跨区长飞线**：同模块内就近直连，跨模块一律使用短引出线 + 规范语义网络标签，避免无意义的交叉长导线。
-7. **关键参数、公式与真值表原位标注**：阻容清晰保留阻容值/耐压/封装；充电芯片标注 `I_CHG = 1200V / R_PROG`，DC-DC 标注 `V_OUT = V_REF * (1 + R_FB_H / R_FB_L)`，I2C 芯片标注 `I2CADDR: 7'hXX`，自动下载/PHY Strapping 旁直接内嵌真值表（参考乐鑫/Antmicro）。
-8. **多路电源防倒灌保护（乐鑫/树莓派铁律）**：只要存在 ≥2 路外部供电输入（如双 USB、USB + DC Jack），严禁直接并入同一 `VBUS/5V` 轨，必须经低正向压降肖特基（`1N5819`）或 PMOS 理想二极管（`AO3401A`）隔离防倒灌。
-9. **ESP32 / STM32 / Nordic 最小系统硬性外围**：ESP32 的 `CHIP_PU/EN` 必配 `10kΩ + 0.1~1µF` 上电延迟 RC；STM32 每组 `VDD/VSS` 配 `100nF` + `BOOT0` `10kΩ` 下拉；无源晶振（32MHz/40MHz/32.768kHz）两侧必配负载电容（12pF~22pF）；低功耗 BLE 主控建议在 `VDD` 串接 `0Ω` 电流测量跳线。
-10. **外露高速接口必加 ESD 防护**：所有通信型 USB/Type-C、SD 卡、以太网口紧贴母座加低结电容 TVS/ESD（如 `LESD5D5.0CT1G` / `USBLC6-2SC6`）。
-11. **模拟地/数字地单点桥接**：含音频 Codec/高精度 ADC 时，使用 `AGND` 与 `GND` 分区并通过 `0Ω` 电阻单点桥接（参考乐鑫 `ESP32-P4` Audio 页）。
-12. **严禁悬空与无确认直改**：所有刻意未用引脚必须显式标 `No-Connect`（保证原生严格 DRC = 0 Error / 0 Warning）；修改已有工程前务必 `--dry-run` 并留存快照。
+5. **低有效与差分对统一命名**：低有效使能/复位/中断/开漏信号统一以 `_N`、`*` 或 `#` 结尾（如 `SYS_RST*`、`PHY_RSTN`、`CHRG#`）；高速差分线严格成对命名（`_DP/_DN`、`_P/_N`、`+/-`）并注明目标阻抗与等长公差（如 `Impedance [85..95Ω], Tolerance=0.2mm`）。
+6. **短线 + 语义网标 + 多子符号拆解**：同模块内就近直连，跨模块一律使用短引出线 + 规范语义网络标签；高引脚 MCU/SoC 按功能拆为多子符号（参考 Nordic `U1A Power/RF/USB`、`U1B Port 0`、`U1C Port 1`），避免巨无霸方块导致满屏飞线。
+7. **关键参数、公式与真值表原位标注**：充电芯片标注 `I_CHG = 1200V / R_PROG`，DC-DC 标注 `V_OUT = V_REF * (1 + R_FB_H / R_FB_L)`，限流开关标注 `I_LIM(A) = 6800 / R_SET(Ω)`，I2C 芯片标注 `I2CADDR: 7'hXX`，自动下载/BOOT MODE/BOARD ID 旁直接内嵌真值表与 ADC 配置表。
+8. **多路电源防倒灌保护（乐鑫/树莓派/Nordic/Coral 铁律）**：只要存在 ≥2 路外部供电输入（双 USB、USB + 电池/DC Jack），严禁直接并入同一电源轨，必须经低正向压降肖特基（`1N5819` / `NSR0620P2T5G`）、理想二极管（`AO3401A` / `MAX40200`）或优先级 Power MUX（`TPS2121`）隔离。
+9. **ESP32 / Nordic 最小系统硬性外围**：ESP32 的 `CHIP_PU/EN` 必配 `10kΩ + 0.1~1µF` 上电延迟 RC；无源晶振（32MHz/40MHz/32.768kHz）两侧必配负载电容（12pF~22pF）；低功耗 BLE 主控在 `VDD` 串接 `SB` 焊桥或 `0Ω` 电阻以便微安级电流实测，未使用射频脚接 `49.9Ω` 终端电阻。
+10. **STM32 `VCAP` 与最小系统铁律（ST 官方铁律）**：STM32 每组 `VDD/VSS` 配 `100nF` + `4.7µF` 储能，`NRST` 接 `100nF`，`BOOT0` `10kΩ` 下拉；所有 `VCAP`/`VCAP1`/`VCAP2` 引脚必须接 `2.2µF` 低 ESR (`<600mΩ`) 陶瓷电容到 `GND`，**严禁短接 3V3**。
+11. **双向电平转换器严格遵守 `VCCA <= VCCB`（Radxa/TI/Coral 铁律）**：使用 `TXS0104` / `TXB0108` / `UM3204` / `NLSX4378` / `RS0102` 时，低压侧电源引脚（`VCCA`/`VL`）电压必须 ≤ 高压侧（`VCCB`/`VCC`），严禁反接导致内部体二极管导通烧毁低压 SoC。
+12. **LDO 高压差热耗散校核（TI 官方铁律）**：当线性稳压器压差 `VIN - VOUT >= 4V`（如 `12V→3.3V`）时，必须在原理图旁按 `P = (VIN - VOUT) * I_LOAD`、`ΔT = P * RθJA` 校核温升；负载 >100mA 时改用同步降压 DC-DC。
+13. **MicroSD / TF 卡座必须配齐上拉电阻与 ESD（乐鑫/ST/TI/Radxa 铁律）**：`CMD` 与 `DAT0~DAT3` 必须加 `10kΩ~51kΩ` 上拉电阻至 SDIO 电源轨，并建议串 `22Ω~33Ω` 阻尼电阻 + 低容 ESD（`EMIF06` / `TPD1E1B04` / `ESD5311N`）。
+14. **外露高速接口必加低容 ESD 与磁珠**：所有通信型 USB/Type-C、以太网、HDMI 口紧贴母座加低结电容 TVS/ESD（`PRTR5V0U2X` / `USBLC6` / `ECMF02` / `LESD5D5.0CT1G`），USB 入口建议配合磁珠滤波与测试点。
+15. **模拟地单点桥接与 Kelvin 远端采样**：含音频/高精度 ADC 时使用 `AGND` 与 `GND` 经 `0Ω` 单点桥接；大电流 Buck 反馈采样点采用 `*Shortpad` / Kelvin 走线；关键量产测试点集中管理。
+16. **严禁悬空与无确认直改**：所有刻意未用引脚必须显式标 `No-Connect`（并参考 Nordic 在 Cover 页说明 `No ERC` 图例），保证原生严格 DRC = 0 Error / 0 Warning；修改已有工程前务必 `--dry-run` 并留存快照。

@@ -183,6 +183,71 @@ export const BUILTIN_SPEC_CARDS: DatasheetSpecCard[] = [
     supplyMaxV: 5.5,
     requiredPeripherals: ['OUT 端需配 100µF 储能电容应对 USB 热插拔浪涌，FLG# 需 10kΩ 上拉'],
     commonPitfalls: ['USB Host VBUS 缺少限流开关在外部短路时会拉垮整板 5V 电源']
+  },
+  {
+    id: 'LEVEL_SHIFTER_BIDIR',
+    matchPattern: /\b(TXS010[248]|TXB010[48]|UM3204|RS010[24]|NLSX4378|SN74AXC)/i,
+    displayName: '双向自动电平转换器 (TXS0104 / UM3204 / NLSX4378)',
+    category: 'Level Shifter',
+    supplyMinV: 1.2,
+    supplyMaxV: 5.5,
+    requiredPeripherals: [
+      '严格满足低压侧 VCCA/VL <= 高压侧 VCCB/VCC（参考 Radxa ROCK 5B P5/P15、TI BeagleBone P23、Google Coral P8）',
+      'VCCA 与 VCCB 电源脚均需紧贴 100nF 去耦电容，OE 使能脚应参考 VCCA 域上拉/控制'
+    ],
+    commonPitfalls: [
+      'VCCA 与 VCCB 接反会导致芯片内部体二极管导通、逻辑锁死甚至烧毁低压 SoC IO',
+      'TXB 系列不支持开漏 I2C 总线（I2C 需选用 TXS0102/TXS0104/NLSX4378 或 BSS138 方案）'
+    ]
+  },
+  {
+    id: 'TPS2121_POWER_MUX',
+    matchPattern: /\bTPS2121/i,
+    displayName: 'TPS2121 优先级双路电源切换 MUX (参考 Google Coral P4)',
+    category: 'Power MUX',
+    supplyMinV: 2.8,
+    supplyMaxV: 22.0,
+    requiredPeripherals: [
+      'PR1 / CP2 分压电阻设定主备电源切换优先级与欠压门限',
+      'ILM 脚接对地电阻设定限流保护阈值，IN1/IN2/OUT 均配 10µF+ 滤波电容'
+    ],
+    commonPitfalls: ['缺少优先级电源 MUX 或理想二极管时，双 USB/外部电源同时插入会发生倒灌']
+  },
+  {
+    id: 'MAX40200_IDEAL_DIODE',
+    matchPattern: /\bMAX40200/i,
+    displayName: 'MAX40200 1A 超低压降理想二极管 (参考 Google Coral P5)',
+    category: 'Ideal Diode',
+    supplyMinV: 1.5,
+    supplyMaxV: 5.5,
+    requiredPeripherals: ['EN 脚按需拉高使能，VDD/OUT 就近放置 1µF~10µF 电容'],
+    commonPitfalls: ['最大耐压 5.5V，仅适用于 5V/3.3V 轨防倒灌，不可直接用于 9V~20V PD 高压母线']
+  },
+  {
+    id: 'LOAD_SWITCH_CURRENT_LIMIT',
+    matchPattern: /\b(SY6280|SGM2576|STMPS2151|TCK106AG)/i,
+    displayName: '限流配电/负载开关 (SY6280 / STMPS2151 / TCK106AG)',
+    category: 'Power Switch',
+    supplyMinV: 2.4,
+    supplyMaxV: 5.5,
+    requiredPeripherals: [
+      'SY6280/SGM2576 需在 OCB/ISET 脚接限流设定电阻：I_LIM(A) = 6800 / R_SET(Ω)（参考 Radxa ROCK 5B P23）',
+      'TCK106AG 负载开关常配合焊桥用于低功耗子域电源隔离（参考 Nordic PCA10056/PCA10095 P6）'
+    ],
+    commonPitfalls: ['输出端未配足量储能电容或 R_SET 阻值过大导致外设上电瞬间误触发过流保护']
+  },
+  {
+    id: 'HIGH_SPEED_ESD_ARRAY',
+    matchPattern: /\b(PRTR5V0U2X|USBLC6|ECMF02|EMIF06|ESD5311|TPD1E1B04|LESD5D5)/i,
+    displayName: '高速接口低结电容 ESD / EMI 阵列 (参考 Nordic / ST / TI / Radxa)',
+    category: 'ESD / TVS',
+    supplyMinV: 0,
+    supplyMaxV: 5.5,
+    requiredPeripherals: [
+      '必须紧贴 USB/MicroSD/HDMI 连接器入口放置，接地过孔就近回主地平面',
+      'USB 2.0/SDIO 高速线应选用结电容 <1pF~3pF 的低容 ESD 器件'
+    ],
+    commonPitfalls: ['将普通高容值 TVS (>30pF) 误用于 USB D+/D- 或 MIPI 差分线会严重劣化眼图导致通信失败']
   }
 ];
 
