@@ -1,7 +1,9 @@
 # SchGuard-AI — 嘉立创 EDA 跨手册深度语义审图与自动修复闭环 Agent
 
+[![CI](https://github.com/a1659746547/SchGuard-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/a1659746547/SchGuard-AI/actions/workflows/ci.yml)
+
 > `#嘉立创EDA AI生态热身赛`
-> **参赛赛道**：AI Agent 赛道（独立 CLI Agent + Agent Skill + 多模型横向评测）
+> **参赛赛道**：AI Agent 赛道（独立 CLI Agent + 零依赖 stdio MCP Server + Agent Skill + 20 项变异注入自证 + 多模型横向评测）
 
 `SchGuard-AI` 是一款面向 **嘉立创 EDA 专业版（JLCEDA Pro / EasyEDA Pro）** 的打板前深度审图与事务化自动修复闭环 Agent。它通过嘉立创 EDA CLI API 与 `.eprj3` 工程源数据深度接入，超越原生 ERC/DRC 语法检查，自动推导整板电源树与电压域，结合确定性电气规则与跨手册大模型推理揪出“打板变砖/烧板级”隐性缺陷，并通过带快照回滚保护的补丁引擎将修复安全写回工程、重跑严格 DRC 闭环复验。
 
@@ -96,11 +98,18 @@ node dist/src/cli.js fix --session <session-id> --apply --nvidia-style --export-
 node dist/src/cli.js fix --session <session-id> --apply --simulate-conflict
 node dist/src/cli.js style --session <session-id> --title "MY BOARD ENTERPRISE STANDARD"
 
-# 7. 一键生成嵌入式软件开发 BSP 引脚连接与控制方式手册 / C 头文件（软硬协同零手抄错误）
+# 7. 一键生成嵌入式软件开发 BSP 引脚连接与控制方式手册 / C 头文件，或反向校验固件漂移
 node dist/src/cli.js pinmap --session <session-id> --format markdown --out docs/bsp/pinmap.md
 node dist/src/cli.js pinmap --session <session-id> --format header --out docs/bsp/board_pins.h
+node dist/src/cli.js pinmap --session <session-id> --check docs/bsp/board_pins.h
 
-# 8. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 坑 → 验证回滚 → 自动修图归零 → 大厂虚线分区+注记渲染）
+# 8. 画布缺陷红框高亮定位、20 项缺陷变异注入自证、原生零依赖 stdio MCP Server
+node dist/src/cli.js highlight --session <session-id>
+node dist/src/cli.js highlight --session <session-id> --clear
+node dist/src/cli.js mutate --out docs/MUTATION_SELF_PROOF.md
+node dist/src/cli.js mcp
+
+# 9. 一键真机端到端演示（需已打开并登录嘉立创 EDA 专业版桌面端：埋入 5 坑 → 验证回滚 → 自动修图归零 → 大厂虚线分区+注记渲染）
 node scripts/e2e-live-demo.mjs
 ```
 
@@ -149,7 +158,7 @@ node scripts/e2e-live-demo.mjs
 - [x] **M1 底座**：`lceda-pro` / `easyeda-pro` 跨平台 CLI 桥接器、Protel2（含真实嘉立创 Key-Value 属性）与离线 `.eprj3`/`.esch2` 解析器、多级有向电源树与子电路切片、6 大电气规则域
 - [x] **M2 跨手册 LLM 推理与多模型评测**：Datasheet Spec Card 规格卡知识库、10 家全球大模型厂商统一适配层、防幻觉双引擎合并、单文件自包含 HTML 可视化报告、一键多模型评测 Runner
 - [x] **M3 事务化自动修复与回滚闭环**：Patch Plan 规划器、规避 `Source.update` 丢封装的安全重建写回、宽符号修剪与 `NetLabel` 级联保护、操作前快照与冲突 100% 原子回滚、原生严格 DRC 门禁复验
-- [x] **M4~M8 跨 8 大厂规则库、真机建图与嵌入式 BSP 软硬协同闭环（`v1.0.0`）**：100% 逐页实读 NVIDIA/Antmicro、乐鑫、ST (16p)、Nordic (12p)、树莓派、TI (32p)、Google Coral (19p)、Radxa (32p) 全部 8 家大厂原版原理图，内置 18 张芯片规格卡、`SKILL.md` 16 条铁律与中文原理图注释规范；新增 `schguard pinmap` 嵌入式软件引脚连接/有效电平/控制方式/驱动配置手册与 `board_pins.h` 自动生成器，并完成 ESP32-S3 AI 语音对话 V3 锂电彩屏板实机建图与 **34/34 自动化测试全绿**
+- [x] **M4~M9 跨 8 大厂规则库、原生 stdio MCP、画布高亮、双向 BSP 校验与 20 项变异注入自证（`v1.2.0`）**：100% 逐页实读 8 家大厂原版原理图，内置 18 张芯片规格卡、`SKILL.md` 16 条铁律与 5 步视觉/DRC 交付门禁；新增零依赖 **`schguard mcp`**（8 项标准化 MCP 工具）、**`schguard highlight`** 画布红框缺陷定位、**`schguard pinmap --check`** 双向固件引脚漂移校验、**`schguard mutate`** 20 项变异注入自证（**Precision 100% / Recall 100% / F1 100%**，见 [MUTATION_SELF_PROOF.md](./docs/MUTATION_SELF_PROOF.md)）与 GitHub Actions CI，全量 **40/40 自动化测试全绿**
 - [ ] **终审冲刺**：填入真实 API Key 运行多厂商 `benchmark` 落盘实测榜单 + 录制全流程演示视频
 
 ---

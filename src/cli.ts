@@ -6,13 +6,18 @@ import {
   renderBenchmarkMarkdown,
   runMultiModelBenchmark
 } from './benchmark/runner.js';
+import { renderMutationReportMarkdown, runMutationSelfProof } from './benchmark/mutation-suite.js';
 import {
+  checkPinMapDrift,
   generateBspPinMap,
+  renderPinMapDriftMarkdown,
   renderPinMapHeader,
   renderPinMapMarkdown
 } from './bsp/pinmap-generator.js';
 import { EdaBridge } from './eda/bridge.js';
 import { parseEprj3Offline } from './eda/eprj3.js';
+import { clearHighlightsOnCanvas, highlightFindingsOnCanvas } from './eda/highlight.js';
+import { startStdioMcpServer } from './mcp/server.js';
 import { parseProtel2Netlist } from './eda/netlist.js';
 import { EdaSessionFixDriver } from './fix/eda-executor.js';
 import { buildPatchPlan } from './fix/patch-planner.js';
@@ -56,17 +61,21 @@ function parseArgs(argv: string[]) {
 }
 
 function printHelp() {
-  console.log(`SchGuard-AI v1.0.0 — 嘉立创 EDA 跨手册深度语义审图、自动修复与嵌入式 BSP 协同闭环 Agent
+  console.log(`SchGuard-AI v1.2.0 — 嘉立创 EDA 跨手册深度语义审图、事务修复、MCP 与软硬协同闭环 Agent
 
 Usage:
+  schguard mcp                                   启动零依赖 stdio MCP Server（支持 Claude Code / Cursor / Antigravity / Qoder）
   schguard doctor                                检查本机嘉立创 EDA CLI 与桥接状态
   schguard sessions                              列出当前运行中的嘉立创 EDA 会话
   schguard providers                             列出支持的 10 家全球模型厂商及环境变量配置状态
   schguard guide   [--pillar architecture|layout|naming|circuits|annotations|workflow] [--format markdown|json]
                                                  输出跨 8 大厂原理图工程设计方法论指南
   schguard pinmap  --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
-                   [--format markdown|header|json] [--out <file>]
-                                                 一键提取主控引脚映射、连接外设、控制方式与 board_pins.h 头文件
+                   [--format markdown|header|json] [--check <board_pins.h>] [--out <file>]
+                                                 一键提取主控引脚映射/控制方式/board_pins.h，或反向校验固件引脚漂移
+  schguard highlight --session <id> [--clear]    在嘉立创 EDA 画布上用红/橙框高亮定位审图缺陷器件（--clear 一键清除）
+  schguard mutate  [--format markdown|json] [--out <file>]
+                                                 运行 20 项硬件缺陷变异注入自证套件（输出 Precision / Recall / F1）
   schguard inspect --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
   schguard audit   --session <id> | --netlist <file.net> | --eprj3 <dir_or_esch2>
                    [--style-audit] [--provider <vendor|mock>] [--model <name>] [--api-key <key>] [--base-url <url>]
@@ -280,10 +289,73 @@ async function main() {
     return;
   }
 
+  if (command === 'mcp') {
+    startStdioMcpServer();
+    return;
+  }
+
+  if (command === 'mutate') {
+    const mutReport = runMutationSelfProof();
+    const fmt = (flags.format || 'markdown').toLowerCase();
+    const output = fmt === 'json' ? JSON.stringify(mutReport, null, 2) : renderMutationReportMarkdown(mutReport);
+    if (flags.out) {
+      const outPath = path.resolve(flags.out);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, output, 'utf8');
+      console.log(`变异注入自证报告已保存至: ${outPath}`);
+    } else {
+      console.log(output);
+    }
+    if (mutReport.falseNegatives > 0 || mutReport.falsePositives > 0) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (command === 'highlight') {
+    if (!flags.session) {
+      throw new Error('schguard highlight 需要指定实时嘉立创 EDA 会话：--session <session-id>');
+    }
+    if (flags.clear === 'true') {
+      const cleared = await clearHighlightsOnCanvas(bridge, flags.session);
+      console.log(JSON.stringify(cleared, null, 2));
+      return;
+    }
+    const { graph, source, nativeDrcViolations } = await loadGraphFromFlags(flags);
+    let report = runFullAuditWithStyle(graph, source);
+    if (nativeDrcViolations && nativeDrcViolations.length > 0) {
+      report = mergeNativeDrcViolations(report, nativeDrcViolations);
+    }
+    const hlRes = await highlightFindingsOnCanvas(bridge, flags.session, report, true);
+    console.log(JSON.stringify(hlRes, null, 2));
+    return;
+  }
+
   if (command === 'pinmap') {
     const { graph } = await loadGraphFromFlags(flags);
     const bsp = generateBspPinMap(graph);
     const fmt = (flags.format || 'markdown').toLowerCase();
+
+    if (flags.check) {
+      const hdrPath = path.resolve(flags.check);
+      if (!fs.existsSync(hdrPath)) {
+        throw new Error(`待校验的固件头文件不存在: ${hdrPath}`);
+      }
+      const hdrContent = fs.readFileSync(hdrPath, 'utf8');
+      const drift = checkPinMapDrift(bsp, hdrContent, path.basename(hdrPath));
+      const output = fmt === 'json' ? JSON.stringify(drift, null, 2) : renderPinMapDriftMarkdown(drift);
+      if (flags.out) {
+        const outPath = path.resolve(flags.out);
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, output, 'utf8');
+        console.log(`软硬引脚漂移校验报告已保存至: ${outPath}`);
+      } else {
+        console.log(output);
+      }
+      if (!drift.inSync) process.exitCode = 1;
+      return;
+    }
+
     const output =
       fmt === 'json'
         ? JSON.stringify(bsp, null, 2)

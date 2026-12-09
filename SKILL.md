@@ -41,10 +41,18 @@ description: >-
    schguard guide --pillar layout
    schguard guide --pillar circuits
    ```
-7. **一键生成嵌入式软件开发 BSP 引脚连接手册与 `board_pins.h` 头文件（直接从原理图网表提取主控引脚、连接外设、有效电平、控制方式与驱动初始化建议）**
+7. **一键生成嵌入式软件开发 BSP 引脚连接手册与 `board_pins.h` 头文件，或反向校验固件引脚漂移**
    ```bash
    schguard pinmap --session <session-id> --format markdown --out docs/bsp/pinmap.md
    schguard pinmap --session <session-id> --format header --out docs/bsp/board_pins.h
+   schguard pinmap --session <session-id> --check docs/bsp/board_pins.h
+   ```
+8. **画布缺陷红框高亮定位、20 项变异自证与原生 stdio MCP Server**
+   ```bash
+   schguard highlight --session <session-id>         # 在画布上红/橙框标出缺陷器件
+   schguard highlight --session <session-id> --clear # 修复后一键清除高亮框
+   schguard mutate                                   # 运行 20 项缺陷变异注入自证
+   schguard mcp                                      # 启动 stdio MCP Server（8 项标准化工具）
    ```
 
 ---

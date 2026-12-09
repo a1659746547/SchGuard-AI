@@ -424,3 +424,153 @@ export function renderPinMapHeader(report: BspPinMapReport): string {
   lines.push(`#endif /* ${guard} */`, '');
   return lines.join('\n');
 }
+
+export interface PinDriftIssue {
+  kind: 'PIN_MISMATCH' | 'POLARITY_INVERTED' | 'REMOVED_IN_SCHEMATIC' | 'MISSING_IN_FIRMWARE';
+  severity: 'critical' | 'error' | 'warning';
+  macroName: string;
+  netName: string;
+  firmwareValue: string;
+  schematicValue: string;
+  message: string;
+}
+
+export interface PinMapDriftReport {
+  projectName: string;
+  mcu: string;
+  headerFile: string;
+  inSync: boolean;
+  checkedMacros: number;
+  issues: PinDriftIssue[];
+}
+
+/**
+ * 反向比对已有嵌入式头文件 (board_pins.h) 与最新原理图语义图，
+ * 自动揪出硬件改版后固件未同步导致的引脚号错位、有效电平极性反转、孤儿宏及漏定义信号。
+ */
+export function checkPinMapDrift(
+  report: BspPinMapReport,
+  headerContent: string,
+  headerFile = 'board_pins.h'
+): PinMapDriftReport {
+  const fwPins = new Map<string, string>();
+  const fwLevels = new Map<string, string>();
+
+  const defineRegex = /^\s*#define\s+(PIN_[A-Z0-9_]+)\s+("[^"]+"|\d+)/gm;
+  let m: RegExpExecArray | null;
+  while ((m = defineRegex.exec(headerContent)) !== null) {
+    const macro = m[1];
+    const val = m[2].replace(/^"|"$/g, '');
+    if (macro.endsWith('_ACTIVE_LEVEL')) {
+      fwLevels.set(macro.slice(0, -'_ACTIVE_LEVEL'.length), val);
+    } else {
+      fwPins.set(macro, val);
+    }
+  }
+
+  const schPins = new Map<string, PinMapEntry>();
+  for (const e of report.entries) {
+    if (e.group === 'power_reset') continue;
+    const macroBase = `PIN_${e.netName.replace(/[^a-zA-Z0-9]/g, '_').toUpperCase()}`;
+    schPins.set(macroBase, e);
+  }
+
+  const issues: PinDriftIssue[] = [];
+
+  for (const [macro, fwVal] of fwPins.entries()) {
+    const schEntry = schPins.get(macro);
+    if (!schEntry) {
+      issues.push({
+        kind: 'REMOVED_IN_SCHEMATIC',
+        severity: 'error',
+        macroName: macro,
+        netName: macro.replace(/^PIN_/, ''),
+        firmwareValue: fwVal,
+        schematicValue: '(已从原理图移除或重命名)',
+        message: `固件宏 ${macro}=${fwVal} 在最新原理图主控 ${report.mcu.designator} 中已找不到对应网络，存在孤儿引脚风险。`
+      });
+      continue;
+    }
+
+    const expectedVal = schEntry.gpioNumber !== null ? String(schEntry.gpioNumber) : schEntry.pinName;
+    if (fwVal !== expectedVal) {
+      issues.push({
+        kind: 'PIN_MISMATCH',
+        severity: 'critical',
+        macroName: macro,
+        netName: schEntry.netName,
+        firmwareValue: fwVal,
+        schematicValue: expectedVal,
+        message: `致命引脚漂移：固件 ${macro} 定义为 ${fwVal}，但最新原理图中 ${schEntry.netName} 已连接至 ${schEntry.pinName} (${expectedVal})！`
+      });
+    }
+
+    if (schEntry.activeLevel === 'Active-Low' || schEntry.activeLevel === 'Active-High') {
+      const expectedLvl = schEntry.activeLevel === 'Active-Low' ? '0' : '1';
+      const fwLvl = fwLevels.get(macro);
+      if (fwLvl !== undefined && fwLvl !== expectedLvl) {
+        issues.push({
+          kind: 'POLARITY_INVERTED',
+          severity: 'error',
+          macroName: `${macro}_ACTIVE_LEVEL`,
+          netName: schEntry.netName,
+          firmwareValue: fwLvl,
+          schematicValue: expectedLvl,
+          message: `有效电平极性冲突：固件 ${macro}_ACTIVE_LEVEL=${fwLvl}，但原理图信号 ${schEntry.netName} 为 ${schEntry.activeLevel} (应为 ${expectedLvl})。`
+        });
+      }
+    }
+  }
+
+  for (const [macro, schEntry] of schPins.entries()) {
+    if (!fwPins.has(macro)) {
+      const expectedVal = schEntry.gpioNumber !== null ? String(schEntry.gpioNumber) : schEntry.pinName;
+      issues.push({
+        kind: 'MISSING_IN_FIRMWARE',
+        severity: 'warning',
+        macroName: macro,
+        netName: schEntry.netName,
+        firmwareValue: '(未定义)',
+        schematicValue: expectedVal,
+        message: `原理图新增/已有信号 ${schEntry.netName} (${schEntry.pinName}) 尚未在 ${headerFile} 中定义宏 ${macro}。`
+      });
+    }
+  }
+
+  return {
+    projectName: report.projectName,
+    mcu: `${report.mcu.designator} (${report.mcu.partName})`,
+    headerFile,
+    inSync: issues.length === 0,
+    checkedMacros: fwPins.size,
+    issues
+  };
+}
+
+export function renderPinMapDriftMarkdown(drift: PinMapDriftReport): string {
+  const lines: string[] = [
+    `# 软硬引脚双向漂移校验报告 — ${drift.projectName}`,
+    '',
+    `- **主控器件**：\`${drift.mcu}\``,
+    `- **比对固件头文件**：\`${drift.headerFile}\`（已解析 ${drift.checkedMacros} 条引脚宏）`,
+    `- **一致性状态**：${drift.inSync ? '🟢 **100% 同步（0 漂移）**' : `🔴 **发现 ${drift.issues.length} 处软硬漂移！**`}`,
+    ''
+  ];
+
+  if (drift.inSync) {
+    lines.push('✅ 固件引脚定义与最新原理图完全一致，可安全编译烧录。');
+    return lines.join('\n');
+  }
+
+  lines.push(
+    '| 级别 | 漂移类型 | 宏名 | 原理图网络 | 固件当前值 | 原理图最新值 | 说明 |',
+    '| --- | --- | --- | --- | --- | --- | --- |'
+  );
+  for (const iss of drift.issues) {
+    const badge = iss.severity === 'critical' ? '🔴 CRITICAL' : iss.severity === 'error' ? '🟠 ERROR' : '🟡 WARN';
+    lines.push(
+      `| ${badge} | \`${iss.kind}\` | \`${iss.macroName}\` | \`${iss.netName}\` | \`${iss.firmwareValue}\` | \`${iss.schematicValue}\` | ${iss.message} |`
+    );
+  }
+  return lines.join('\n');
+}
