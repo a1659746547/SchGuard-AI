@@ -461,8 +461,8 @@ function checkCrossVoltageDomainSignals(graph: SemanticGraph, findings: ReviewFi
       seen.add(pin.designator);
       const comp = graph.components[pin.designator];
       if (!comp || comp.category !== 'ic') continue;
-      // Skip explicit level shifters / optocouplers / isolators
-      if (/TXS010|TXB010|UM3204|RS010|NLSX4378|SN74AXC|SN74LVC|74HCT|ADUM|PC817|ISO/i.test(`${comp.partName} ${comp.value}`)) continue;
+      // Skip explicit level shifters / optocouplers / isolators / passive ESD TVS arrays (e.g. USBLC6)
+      if (/TXS010|TXB010|UM3204|RS010|NLSX4378|SN74AXC|SN74LVC|74HCT|ADUM|PC817|ISO|USBLC6|PRTR5V|SRV05|TPD[24]E|PESD|ESD\d|SMF05|TVS/i.test(`${comp.partName} ${comp.value}`)) continue;
       const vDom = graph.componentVoltages[comp.designator];
       if (!vDom) continue;
       icParticipants.push({
@@ -1043,7 +1043,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '1.0.3',
+    version: '1.2.1',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {
@@ -1132,18 +1132,25 @@ export function mergeNativeDrcViolations(
           '严禁在原理图中放置无封装纯符号。请通过 eda.lib_Device.search 检索真实立创商城器件（带 deviceUuid + libraryUuid）原地替换并重跑 DRC。',
         autoFixable: false
       });
-    } else if (rawType === 'error') {
+    } else if (rawType === 'error' || rule === 'SHOWDANDLING' || rule === 'SHOWFLOATING' || rule === 'CHECKFLOATPIN') {
       scorePenalty += 6;
+      const isDangling = rule === 'SHOWDANDLING' || rule === 'SHOWFLOATING' || rule === 'CHECKFLOATPIN';
       extraFindings.push({
         id: `EDA-DRC-ERR-${rule}-${i + 1}`,
         ruleId: `EDA-DRC-${rule}`,
         domain: 'native_drc',
         severity: 'error',
-        title: `原生严格 DRC 错误 [${rule}]：${targetList.join(', ')}`,
+        title: isDangling
+          ? `原生严格 DRC 断连/悬空错误 [${rule}]：${targetList.join(', ')}`
+          : `原生严格 DRC 错误 [${rule}]：${targetList.join(', ')}`,
         designators: targetList,
         nets: [],
-        evidence: `嘉立创 EDA 原生 DRC 返回 error/${rule}，存在断连、悬空线头、引脚冲突或未标 No-Connect 等语法错误。`,
-        recommendation: '检查对应引脚连线、T 型节点或补充 No-Connect 标记，确保原生严格 DRC 归零。',
+        evidence: isDangling
+          ? `嘉立创 EDA 原生 DRC 返回 ${item.type || 'warn'}/${rule}，存在悬空导线或引脚未接通（常见原因为对带 .5 半格小数的引脚坐标做了 Math.round 四舍五入或盲猜坐标）。`
+          : `嘉立创 EDA 原生 DRC 返回 error/${rule}，存在断连、悬空线头、引脚冲突或未标 No-Connect 等语法错误。`,
+        recommendation: isDangling
+          ? '请直接使用 getAllPinsByPrimitiveId() 返回的原始浮点坐标（严禁四舍五入）重新连接对应引脚，确保 SHOWDANDLING / SHOWFLOATING 严格为 0。'
+          : '检查对应引脚连线、T 型节点或补充 No-Connect 标记，确保原生严格 DRC 归零。',
         autoFixable: false
       });
     } else {

@@ -71,12 +71,12 @@ description: >-
    - **就近挂标、严禁长线纵穿切信号**：同一器件上下两端的同类电源/地脚（如 Type-C 顶部与底部的 `GND`/`VBUS`）**必须各自就近挂标准 `Ground`/`Power` 符号**，严禁拉一根纵贯整个器件的大长线去切穿中间的 `DP/DN/CC` 信号线；任何导线严禁穿过邻近元件的丝印/阻值文字（如 `10uF`）或信号网标（如 `I2S_SCK_MCU`）；
    - **说明文字/真值表严禁盲猜坐标**：放说明文本前必须先计算该区域所有元件与电源/地符号的实际包围盒，**只把文字放在确认无元件、无导线、无符号的空白区**；
    - **同一条导线严禁重复打相同 `NetLabel`**（每个信号短线只打 1 次网标，避免双影叠字）；
-   - **旋转器件实测坐标与严禁穿芯布线铁律**：凡放置或旋转（`90°/180°/270°`）MOS 管（`Q*`）、二极管（`D*`）、LDO 或多脚 IC 后，**布线前必须先调用 `eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(id)` 读取每个引脚的真实引脚名（`D/S/G`、`A/K`）与 `(x, y)` 坐标**，严禁靠经验盲猜旋转后的引脚位置，更**严禁画横穿元件本体的导线**（穿芯线会把左右 `D/S` 脚悄无声息地短接在同一网络且原生 DRC 0 报错！）。
+   - **旋转器件实测坐标与严禁穿芯/四舍五入布线铁律**：凡放置或旋转（`90°/180°/270°`）器件后，**布线前必须先调用 `eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(id)` 读取每个引脚的真实引脚名与原始浮点坐标（严禁 `Math.round` 四舍五入，因为嘉立创引脚常带 `.5` 半格坐标，四舍五入会直接导致满屏 `SHOWDANDLING` 悬空断线！）**；同时**严禁画横穿元件本体的穿芯导线**，所有信号出线长度须 **`≥ 50` 单位**再挂 `NetLabel`，防止网标压住引脚编号。
 3. **门禁 3 · 密集底边/四边引脚模组零交叉出线**：
    - 遇到像 `E73-2G4M08S1C`、`STM32` 等底部或四边密排引脚（间距 `10` 单位 / `100 mil`）的芯片时，**严禁把底边引脚拉成长横线横穿其他垂直引脚线**，也严禁在相邻引脚之间直接塞入 `Power/Ground` 符号；
    - 正确做法：底边引脚向下拉出短垂线（阶梯错落或左右分半向外扇出）后直接挂 `NetLabel`；同类电源/地脚先避开信号区拉出 `≥ 20` 单位（`200 mil`）后再合并总线挂标准符号。
 4. **门禁 4 · 原生严格 DRC 零容错 + `schguard audit` 双归零**：
-   - 必须运行 `eda.sch_Drc.check(true, false, true)` 确认 **`0 fatalError / 0 error / 0 MISSFOOTPRINT / 0 MISSDEVICE / 0 ATTRMATCHCODE`**；
+   - 必须运行 `eda.sch_Drc.check(true, false, true)` 确认 **`0 fatalError / 0 error / 0 SHOWDANDLING / 0 SHOWFLOATING / 0 CHECKFLOATPIN / 0 MISSFOOTPRINT / 0 MISSDEVICE / 0 ATTRMATCHCODE`**（任何一条悬空线头都意味着实板断路，严禁带着 `SHOWDANDLING` 交卷！）；
    - 必须运行 `schguard audit --session <id> --style-audit` 确认 **`0 Critical / 0 Error`** 且无 `WS2812B 3.3V 欠压`、`5V LED 经 CHRG# 灌电至 3.3V MCU IO` 等跨压域隐患。
 5. **门禁 5 · 强制导出高清 PNG 并亲眼视觉自检（不看图禁止交卷！）**：
    - 每次画图/改图收尾，**必须**在会话内执行 `eda.sch_ManufactureData.getPngFile('review.png', { width: 2400 })` 保存高清整图，并立即调用视觉读图工具（如 `read_file`）**逐区人工目视检查**以下 5 项：
