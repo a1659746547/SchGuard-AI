@@ -2,12 +2,13 @@
 name: schguard-ai
 description: >-
   Run deep schematic semantic review, enterprise readability audit (NVIDIA
-  Jetson P3768-A04 reference standard), power-tree/block-diagram visualization,
-  transactional auto-fix, and dashed-box enterprise annotation on JLCEDA Pro /
-  EasyEDA Pro projects via SchGuard-AI CLI.
+  Jetson P3768-A04 & 8 Tier-1 vendor standards), transactional auto-fix with
+  rollback, canvas defect highlighting, bidirectional embedded BSP pinmap /
+  board_pins.h drift check, 20-mutant self-proof, and zero-dependency stdio MCP
+  server on JLCEDA Pro / EasyEDA Pro projects via SchGuard-AI CLI.
 ---
 
-# SchGuard-AI Skill（含大厂原理图绘制 8 条铁律）
+# SchGuard-AI Skill（v1.2.1 · 含强制 5 步交付门禁与跨 8 大厂 16 条铁律）
 
 使用 `SchGuard-AI` 对嘉立创 EDA 专业版原理图进行**打板前深度电气排雷、事务化自动修图**，并按**大厂工业规范（对标 NVIDIA Jetson P3768-A04 参考设计）**提升原理图架构清晰度与可读性。
 
@@ -71,7 +72,11 @@ description: >-
    - **就近挂标、严禁长线纵穿切信号**：同一器件上下两端的同类电源/地脚（如 Type-C 顶部与底部的 `GND`/`VBUS`）**必须各自就近挂标准 `Ground`/`Power` 符号**，严禁拉一根纵贯整个器件的大长线去切穿中间的 `DP/DN/CC` 信号线；任何导线严禁穿过邻近元件的丝印/阻值文字（如 `10uF`）或信号网标（如 `I2S_SCK_MCU`）；
    - **说明文字/真值表严禁盲猜坐标**：放说明文本前必须先计算该区域所有元件与电源/地符号的实际包围盒，**只把文字放在确认无元件、无导线、无符号的空白区**；
    - **同一条导线严禁重复打相同 `NetLabel`**（每个信号短线只打 1 次网标，避免双影叠字）；
-   - **旋转器件实测坐标与严禁穿芯/四舍五入布线铁律**：凡放置或旋转（`90°/180°/270°`）器件后，**布线前必须先调用 `eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(id)` 读取每个引脚的真实引脚名与原始浮点坐标（严禁 `Math.round` 四舍五入，因为嘉立创引脚常带 `.5` 半格坐标，四舍五入会直接导致满屏 `SHOWDANDLING` 悬空断线！）**；同时**严禁画横穿元件本体的穿芯导线**，所有信号出线长度须 **`≥ 50` 单位**再挂 `NetLabel`，防止网标压住引脚编号。
+   - **旋转器件实测坐标与严禁穿芯/四舍五入布线铁律**：
+     - 凡放置或旋转（`90°/180°/270°`）器件后，**布线前必须先调用 `eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(id)` 读取每个引脚的真实引脚名与原始浮点坐标 `p.getState_X() / p.getState_Y()`（严禁 `Math.round` 四舍五入，因为嘉立创引脚常带 `.5` 半格坐标，四舍五入会直接导致满屏 `SHOWDANDLING` 悬空断线！）**；
+     - **严禁孤岛元件与漂浮电源标**：每个去耦/消抖电容（如按键消抖电容、IC 滤波电容）与每个 `Power`/`Ground` 符号，**必须**用 `eda.sch_PrimitiveWire.create` 实线严格连到对应引脚的原始 `(px, py)` 坐标，绝不能只摆在元件旁边不画导线；
+     - **严禁穿芯布线与网标压脚号**：严禁画横穿元件本体的导线（防 `Q1` `D-S` 穿芯短接）；信号引脚必须向外拉出 **`≥ 60` 单位**的短线，并将 `NetLabel` 锚点放在距芯片边缘 **`≥ 25` 单位**的导线中段，绝不贴着芯片边框放网标压住引脚编号；
+     - **严禁任何文字/引线穿出虚线框**：若底部存在竖向引线或网标（如 `LED_R_N`），虚线框底边必须在最底端文字以下再额外留空 **`≥ 40` 单位**。
 3. **门禁 3 · 密集底边/四边引脚模组零交叉出线**：
    - 遇到像 `E73-2G4M08S1C`、`STM32` 等底部或四边密排引脚（间距 `10` 单位 / `100 mil`）的芯片时，**严禁把底边引脚拉成长横线横穿其他垂直引脚线**，也严禁在相邻引脚之间直接塞入 `Power/Ground` 符号；
    - 正确做法：底边引脚向下拉出短垂线（阶梯错落或左右分半向外扇出）后直接挂 `NetLabel`；同类电源/地脚先避开信号区拉出 `≥ 20` 单位（`200 mil`）后再合并总线挂标准符号。
@@ -85,7 +90,7 @@ description: >-
      - [ ] 有无任何文字、引线穿出虚线框边界？
      - [ ] 有无同一根线打了两遍重复网标？
      - [ ] 有无密集引脚横线交叉打架或符号重叠？
-   - **只要发现上述任意 1 处视觉瑕疵，必须原地调整坐标重画并再次导出 PNG 复查，直到视觉 100% 干净方可向用户交付！**
+   - **只要发现上述任意 1 处视觉瑕疵，或 `SHOWDANDLING > 0` / 存在未连线的孤岛电容与漂浮电源标，必须原地修到归零并重新导出 PNG 复查，严禁带着悬空线或 0/100 审图报告交卷！**
 
 ---
 
