@@ -671,6 +671,95 @@ USB_DP
 R9-2 R-2 Passive
 )
 `
+  },
+  {
+    id: 'M21',
+    name: '网标拼写差一字符导致跨模块断连（I2S_SCK vs I2S_SCLK）',
+    domain: '大厂规范补全 (v1.4.0)',
+    expectedRuleId: 'NET-TYPO-SIMILAR-SINGLETON',
+    netlist: `
+[
+U1
+ESP32-S3-WROOM-1
+ESP32-S3
+ESP32-S3
+]
+[
+MK1
+INMP441
+INMP441
+INMP441
+]
+(
+I2S_SCK
+U1-5 ESP32-IO5 IO
+)
+(
+I2S_SCLK
+MK1-1 INMP441-SCK Input
+)
+`
+  },
+  {
+    id: 'M22',
+    name: '模拟地 AGND 缺失 0Ω 电阻/磁珠单点桥接至 GND（音频回路浮空）',
+    domain: '大厂规范补全 (v1.4.0)',
+    expectedRuleId: 'PWR-AGND-UNBRIDGED',
+    netlist: `
+[
+U1
+ESP32-S3-WROOM-1
+ESP32-S3
+ESP32-S3
+]
+[
+MK1
+INMP441
+INMP441
+INMP441
+]
+(
+GND
+U1-1 ESP32-GND Power
+)
+(
+AGND
+MK1-3 INMP441-GND Power
+)
+`
+  },
+  {
+    id: 'M23',
+    name: '3.3V MCU 的 I2C/状态引脚被上拉电阻误拉至 5V 轨（跨压域灌电）',
+    domain: '大厂规范补全 (v1.4.0)',
+    expectedRuleId: 'PWR-PULLUP-CROSS-DOMAIN',
+    netlist: `
+[
+U1
+QFP-48
+STM32F103C8T6
+STM32F103C8T6
+]
+[
+R1
+R0603
+4.7kΩ
+0603WAF4701T5E
+]
+(
+VDD_3V3_SYS
+U1-24 STM32-VDD Power
+)
+(
+VBUS_5V
+R1-2 R-2 Passive
+)
+(
+I2C_SDA
+U1-43 STM32-PB7 IO
+R1-1 R-1 Passive
+)
+`
   }
 ];
 
@@ -732,7 +821,7 @@ export function runMutationSelfProof(): MutationSuiteReport {
 
   return {
     tool: 'SchGuard-AI',
-    version: '1.2.0',
+    version: '1.4.0',
     timestamp: new Date().toISOString(),
     totalMutants,
     goldenCleanControls,
@@ -749,7 +838,7 @@ export function runMutationSelfProof(): MutationSuiteReport {
 
 export function renderMutationReportMarkdown(report: MutationSuiteReport): string {
   const lines: string[] = [
-    '# SchGuard-AI 20 项硬件缺陷变异注入自证成绩单（Mutation Self-Proof）',
+    '# SchGuard-AI 23 项硬件缺陷变异注入自证成绩单（Mutation Self-Proof）',
     '',
     `> 生成时间：\`${report.timestamp}\` · 引擎版本：\`v${report.version}\` · 总耗时：**${report.totalDurationMs} ms**`,
     '',

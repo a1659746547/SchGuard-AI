@@ -180,7 +180,69 @@ export function runEnterpriseStyleAudit(graph: SemanticGraph): StyleAuditResult 
     }
   }
 
-  // 4. Modular Partitioning & Multi-domain Architecture Recommendation
+  // 4. High-Speed Differential Pair Naming & Mate Completeness Check (ST / Radxa / RPi)
+  const allNetNames = Object.keys(graph.nets);
+  const netNameSet = new Set(allNetNames.map((n) => n.toUpperCase()));
+  const badDiffNamed = allNetNames.filter((n) => /^(USB_?D[12]|ETH_?TX[12]|HDMI_?D\d_[12])$/i.test(n));
+  if (badDiffNamed.length > 0) {
+    penalty += 5;
+    styleFindings.push({
+      id: 'STYLE-DIFF-PAIR-NAMING',
+      ruleId: 'STYLE-DIFF-PAIR-UNPAIRED',
+      domain: 'schematic_readability',
+      severity: 'info',
+      title: `高速差分对命名不符合 PCB 自动识别规范：${badDiffNamed.join(', ')}`,
+      designators: [],
+      nets: badDiffNamed,
+      evidence: `网络 ${badDiffNamed.join(', ')} 未使用标准的 _DP/_DN、_P/_N 或 +/- 成对后缀，导入 PCB 后无法一键自动识别为差分对进行 90Ω/100Ω 阻抗等长布线。`,
+      recommendation: '参考 ST / Radxa / 树莓派规范，统一改用成对后缀（如 USB_DP / USB_DN、ETH_TXP / ETH_TXN）。',
+      autoFixable: false
+    });
+  }
+  const unpairedDiffs: string[] = [];
+  for (const rawName of allNetNames) {
+    const up = rawName.toUpperCase();
+    const m = up.match(/^((?:USB|ETH|HDMI|MIPI|PCIE|LVDS|SPK_OUT)[A-Z0-9_]*?)(_?DP|_?DN|_P|_N|P|N)$/);
+    if (!m) continue;
+    const prefix = m[1];
+    const suffix = m[2];
+    const mateSuffix =
+      suffix === 'DP'
+        ? 'DN'
+        : suffix === 'DN'
+          ? 'DP'
+          : suffix === '_DP'
+            ? '_DN'
+            : suffix === '_DN'
+              ? '_DP'
+              : suffix === '_P'
+                ? '_N'
+                : suffix === '_N'
+                  ? '_P'
+                  : suffix === 'P'
+                    ? 'N'
+                    : 'P';
+    if (!netNameSet.has(`${prefix}${mateSuffix}`)) {
+      unpairedDiffs.push(rawName);
+    }
+  }
+  if (unpairedDiffs.length > 0) {
+    penalty += 5;
+    styleFindings.push({
+      id: 'STYLE-DIFF-PAIR-UNPAIRED',
+      ruleId: 'STYLE-DIFF-PAIR-UNPAIRED',
+      domain: 'schematic_readability',
+      severity: 'warning',
+      title: `高速差分对缺少配对网络：${unpairedDiffs.join(', ')}`,
+      designators: [],
+      nets: unpairedDiffs,
+      evidence: `检测到高速差分网络 ${unpairedDiffs.join(', ')} 在全图中未找到对应的极性配对网络（_DP↔_DN / _P↔_N），可能存在漏连或拼写不一致。`,
+      recommendation: '核对差分对另一极的命名与连线，确保成对命名且完整连通。',
+      autoFixable: false
+    });
+  }
+
+  // 5. Modular Partitioning & Multi-domain Architecture Recommendation
   const compCount = Object.keys(graph.components).length;
   if (compCount >= 12 && graph.slices.length >= 3) {
     designNotes.push(

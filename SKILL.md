@@ -8,7 +8,7 @@ description: >-
   server on JLCEDA Pro / EasyEDA Pro projects via SchGuard-AI CLI.
 ---
 
-# SchGuard-AI Skill（v1.2.1 · 含强制 5 步交付门禁与跨 8 大厂 16 条铁律）
+# SchGuard-AI Skill（v1.4.0 · 含强制 5 步交付门禁与跨 8 大厂 16 条铁律）
 
 使用 `SchGuard-AI` 对嘉立创 EDA 专业版原理图进行**打板前深度电气排雷、事务化自动修图**，并按**大厂工业规范（对标 NVIDIA Jetson P3768-A04 参考设计）**提升原理图架构清晰度与可读性。
 
@@ -82,7 +82,7 @@ description: >-
    - 正确做法：底边引脚向下拉出短垂线（阶梯错落或左右分半向外扇出）后直接挂 `NetLabel`；同类电源/地脚先避开信号区拉出 `≥ 20` 单位（`200 mil`）后再合并总线挂标准符号。
 4. **门禁 4 · 原生严格 DRC 零容错 + `schguard audit` 电气与画布美学双门禁**：
    - 必须运行 `eda.sch_Drc.check(true, false, true)` 确认 **`0 fatalError / 0 error / 0 SHOWDANDLING / 0 SHOWFLOATING / 0 CHECKFLOATPIN / 0 MISSFOOTPRINT / 0 MISSDEVICE / 0 ATTRMATCHCODE`**（任何一条悬空线头都意味着实板断路，严禁带着 `SHOWDANDLING` 交卷！）；
-   - 必须运行 `schguard audit --session <id> --style-audit` 确认 **`0 Critical / 0 Error`**、**大厂可读性与画布美学评分 `≥ 90/100`**，且 **0 项画布美学硬伤**（`AESTHETIC-FLAG-COLLISION` 电源标叠字、`AESTHETIC-LABEL-CRAMPED-PIN` 网标压脚号、`AESTHETIC-FRAGMENTED-CAP-ISLAND` 电线杆孤岛电容、`AESTHETIC-WIRE-CROSS-BODY` 导线穿芯、`AESTHETIC-OUT-OF-BOX` 穿出虚线框）。
+   - 必须运行 `schguard audit --session <id> --style-audit` 确认 **`0 Critical / 0 Error`**、**大厂可读性与画布美学评分 `≥ 90/100`**，且 **0 项画布美学硬伤**（`AESTHETIC-FLAG-COLLISION` 电源标叠字、`AESTHETIC-LABEL-CRAMPED-PIN` 网标压脚号、`AESTHETIC-FRAGMENTED-CAP-ISLAND` 电线杆孤岛电容、`AESTHETIC-WIRE-CROSS-BODY` 导线穿芯、`AESTHETIC-TEXT-OVERLAPS-PART` 批注压元件、`AESTHETIC-FOUR-WAY-JUNCTION` 4 线十字交点、`AESTHETIC-OUT-OF-BOX` 穿出虚线框）；并杜绝网标拼写漂移（`I2S_SCK` vs `I2S_SCLK`）、`AGND` 孤立未桥接、高压上拉跨压域灌电。
 5. **门禁 5 · 强制导出高清 PNG 并亲眼视觉自检（不看图禁止交卷！）**：
    - 每次画图/改图收尾，**必须**在会话内执行 `eda.sch_ManufactureData.getPngFile('review.png', { width: 2400 })` 保存高清整图，并立即调用视觉读图工具（如 `read_file`）**逐区人工目视检查**以下 5 项：
      - [ ] 有无 `Power`/`Ground` 符号撞到模块标题或虚线框边框？

@@ -271,6 +271,83 @@ export function runCanvasAestheticAudit(geom: CanvasGeometrySnapshot): CanvasAes
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // 6. AESTHETIC-TEXT-OVERLAPS-PART: Annotation text overlapping component bodies
+  // ---------------------------------------------------------------------------
+  const overlappingTexts: string[] = [];
+  for (const t of geom.texts) {
+    const content = t.content.trim();
+    if (!content || content.startsWith('[SG-HL]')) continue;
+    const estW = Math.min(260, Math.max(25, content.length * (t.fontSize * 0.65)));
+    const estH = Math.max(12, t.fontSize * 1.4);
+    const tMinX = t.x;
+    const tMaxX = t.x + estW;
+    const tMinY = t.y - estH;
+    const tMaxY = t.y + 4;
+
+    for (const part of geom.parts) {
+      const bb = getPartBbox(part);
+      const overlapX = Math.min(tMaxX, bb.maxX) - Math.max(tMinX, bb.minX);
+      const overlapY = Math.min(tMaxY, bb.maxY) - Math.max(tMinY, bb.minY);
+      if (overlapX > 8 && overlapY > 6) {
+        overlappingTexts.push(`"${content.slice(0, 18)}"压住${part.designator}`);
+        break;
+      }
+    }
+  }
+  if (overlappingTexts.length > 0) {
+    scorePenalty += Math.min(16, overlappingTexts.length * 6);
+    findings.push({
+      id: 'AESTHETIC-TEXT-OVERLAPS-PART',
+      ruleId: 'AESTHETIC-TEXT-OVERLAPS-PART',
+      domain: 'schematic_readability',
+      severity: 'error',
+      title: `画布美学硬伤：发现 ${overlappingTexts.length} 处工程批注/说明文字与元件本体重叠`,
+      designators: [],
+      nets: [],
+      evidence: `检测到说明文本或真值表直接盖在元件本体上：${overlappingTexts.slice(0, 5).join('；')}${overlappingTexts.length > 5 ? ' 等' : ''}。`,
+      recommendation: '放置说明文字/真值表前先计算所在区域元件包围盒，仅放入空白留白区。',
+      autoFixable: false
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 7. AESTHETIC-FOUR-WAY-JUNCTION: 4-way wire intersection (Tier-1 forbids 4-way dots)
+  // ---------------------------------------------------------------------------
+  const vertexDegree = new Map<string, number>();
+  for (const w of geom.wires) {
+    for (let i = 0; i + 3 < w.points.length; i += 2) {
+      const x1 = Math.round(w.points[i]);
+      const y1 = Math.round(w.points[i + 1]);
+      const x2 = Math.round(w.points[i + 2]);
+      const y2 = Math.round(w.points[i + 3]);
+      if (x1 === x2 && y1 === y2) continue;
+      const k1 = `${x1},${y1}`;
+      const k2 = `${x2},${y2}`;
+      vertexDegree.set(k1, (vertexDegree.get(k1) || 0) + 1);
+      vertexDegree.set(k2, (vertexDegree.get(k2) || 0) + 1);
+    }
+  }
+  const fourWayPoints = Array.from(vertexDegree.entries())
+    .filter(([, deg]) => deg >= 4)
+    .map(([pt]) => `(${pt})`);
+
+  if (fourWayPoints.length > 0) {
+    scorePenalty += Math.min(10, fourWayPoints.length * 3);
+    findings.push({
+      id: 'AESTHETIC-FOUR-WAY-JUNCTION',
+      ruleId: 'AESTHETIC-FOUR-WAY-JUNCTION',
+      domain: 'schematic_readability',
+      severity: 'warning',
+      title: `画布美学警告：发现 ${fourWayPoints.length} 处 4 线十字交汇节点（大厂规范应错开为两个 T 型节点）`,
+      designators: [],
+      nets: [],
+      evidence: `在坐标 ${fourWayPoints.slice(0, 6).join('、')} 处检测到 4 条导线线段汇聚于同一点。大厂规范（NVIDIA/TI/ST）禁止 4 线十字打点，防止打印或缩略阅读时误判为“跨线不连”还是“四路相连”。`,
+      recommendation: '将 4 线十字交点错开 10~20 单位拆分为两个清晰的 T 型（3 线）节点。',
+      autoFixable: false
+    });
+  }
+
   return { findings, scorePenalty };
 }
 

@@ -105,18 +105,18 @@ test('M9: checkPinMapDrift passes on fresh generated header and catches pin mism
   assert.match(md, /PIN_MISMATCH/);
 });
 
-test('M9: 20-mutant hardware defect injection self-proof achieves 100% Recall and 100% Precision (0 FP / 0 FN)', () => {
+test('M9: 23-mutant hardware defect injection self-proof achieves 100% Recall and 100% Precision (0 FP / 0 FN)', () => {
   const report = runMutationSelfProof();
-  assert.equal(report.totalMutants, 20);
+  assert.equal(report.totalMutants, 23);
   assert.equal(report.goldenCleanControls, 1);
 
   const failedCases = report.results.filter((r) => !r.passed);
   assert.equal(
     failedCases.length,
     0,
-    `Expected all 20 mutants + 1 clean control to pass, failed: ${JSON.stringify(failedCases)}`
+    `Expected all 23 mutants + 1 clean control to pass, failed: ${JSON.stringify(failedCases)}`
   );
-  assert.equal(report.truePositives, 20);
+  assert.equal(report.truePositives, 23);
   assert.equal(report.falseNegatives, 0);
   assert.equal(report.falsePositives, 0);
   assert.equal(report.precision, 100);
@@ -124,7 +124,7 @@ test('M9: 20-mutant hardware defect injection self-proof achieves 100% Recall an
   assert.equal(report.f1Score, 100);
 
   const md = renderMutationReportMarkdown(report);
-  assert.match(md, /20 项硬件缺陷变异注入自证成绩单/);
+  assert.match(md, /23 项硬件缺陷变异注入自证成绩单/);
   assert.match(md, /100%/);
 });
 

@@ -921,6 +921,194 @@ function checkMissingMetadata(graph: SemanticGraph, findings: ReviewFinding[]) {
   });
 }
 
+function levenshtein(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function normalizeNetForTypo(name: string): string {
+  return name
+    .toUpperCase()
+    .replace(/SCLK/g, 'SCK')
+    .replace(/RESET/g, 'RST')
+    .replace(/RES_N/g, 'RST_N')
+    .replace(/[_-]/g, '');
+}
+
+/**
+ * 检查单端悬空网标是否与板上另一条网标仅差 1~2 个字符（如 I2S_SCK vs I2S_SCLK、LCD_RST vs LCD_RES），
+ * 这是人工和 AI 画原理图最高频的“跨区/跨页拼写断连”致命坑，原生 DRC 通常不报 Error。
+ */
+function checkSimilarSingletonNetTypos(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const powerAndGround = new Set([...graph.groundNets, ...graph.powerRails.map((r) => r.netName)]);
+  const namedNets = Object.values(graph.nets).filter(
+    (n) =>
+      n.name &&
+      !powerAndGround.has(n.name) &&
+      !/^(\$1N|NET|N\$|NC|UNCONNECTED)/i.test(n.name) &&
+      n.name.length >= 4
+  );
+
+  // Single-component nets (all pins belong to 1 component -> dangling single-ended net!)
+  const singletons = namedNets.filter((n) => new Set(n.pins.map((p) => p.designator)).size === 1);
+  const reportedPairs = new Set<string>();
+
+  for (const sNet of singletons) {
+    const sUp = sNet.name.toUpperCase();
+    const sNorm = normalizeNetForTypo(sNet.name);
+    for (const other of namedNets) {
+      if (other.name === sNet.name) continue;
+      const oUp = other.name.toUpperCase();
+      // Ignore intentional differential / numbered bus siblings like USB_DP vs USB_DN, CC1 vs CC2, DAT0 vs DAT1
+      if (
+        (sUp.endsWith('P') && oUp.endsWith('N') && sUp.slice(0, -1) === oUp.slice(0, -1)) ||
+        (sUp.endsWith('N') && oUp.endsWith('P') && sUp.slice(0, -1) === oUp.slice(0, -1)) ||
+        (sUp.replace(/\d+$/, '') === oUp.replace(/\d+$/, '') && /\d+$/.test(sUp) && /\d+$/.test(oUp))
+      ) {
+        continue;
+      }
+
+      const oNorm = normalizeNetForTypo(other.name);
+      const isAliasMatch = sNorm === oNorm;
+      const isCloseTypo = !isAliasMatch && sUp.length >= 5 && oUp.length >= 5 && levenshtein(sUp, oUp) === 1;
+      if (!isAliasMatch && !isCloseTypo) continue;
+
+      const pairKey = [sNet.name, other.name].sort().join('::');
+      if (reportedPairs.has(pairKey)) continue;
+      reportedPairs.add(pairKey);
+
+      const desList = Array.from(new Set([...sNet.pins.map((p) => p.designator), ...other.pins.map((p) => p.designator)]));
+      findings.push({
+        id: `NET-TYPO-${pairKey}`,
+        ruleId: 'NET-TYPO-SIMILAR-SINGLETON',
+        domain: 'bus_protocol',
+        severity: 'critical',
+        title: `疑似网标拼写不一致导致断连：单端网络 ${sNet.name} 与 ${other.name} 高度相似`,
+        designators: desList,
+        nets: [sNet.name, other.name],
+        evidence: `网络 ${sNet.name} 仅连接了单个器件 (${sNet.pins.map((p) => p.designator).join(',')})，与板上另一条网络 ${other.name} 仅差 1 字符或属于常见缩写别名（如 SCK/SCLK、RST/RES），极可能是拼写笔误导致整条信号断连。`,
+        recommendation: `请核对并统一两处网标名称（统一为 ${other.name} 或 ${sNet.name}），确保跨模块电气连通。`,
+        autoFixable: false
+      });
+    }
+  }
+}
+
+/**
+ * 检查 AGND（模拟地）是否经 0Ω 电阻、磁珠或短接点单点桥接至主 GND。
+ * 若原理图使用了 AGND 却忘了放桥接器件，音频/ADC 回路彻底浮空无声，原生 DRC 0 报错。
+ */
+function checkAgndBridge(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const agndName = Object.keys(graph.nets).find((n) => /^AGND$/i.test(n));
+  const dgndName = Object.keys(graph.nets).find((n) => /^(GND|DGND)$/i.test(n));
+  if (!agndName || !dgndName) return;
+
+  const agndNet = graph.nets[agndName];
+  const dgndNet = graph.nets[dgndName];
+  const agndDevs = new Set(agndNet.pins.map((p) => p.designator));
+  const dgndDevs = new Set(dgndNet.pins.map((p) => p.designator));
+
+  let hasBridge = false;
+  for (const des of agndDevs) {
+    if (!dgndDevs.has(des)) continue;
+    const comp = graph.components[des];
+    if (!comp) continue;
+    const isZeroOhm = comp.category === 'resistor' && comp.resistanceOhms !== undefined && comp.resistanceOhms <= 10;
+    const isBeadOrInductor =
+      comp.category === 'inductor' || /^(FB|L|NT|JP|SB|SH)\d+/i.test(des) || /0Ω|0R|BEAD|SHORT|TIE/i.test(`${comp.value} ${comp.partName}`);
+    if (isZeroOhm || isBeadOrInductor) {
+      hasBridge = true;
+      break;
+    }
+  }
+
+  if (!hasBridge) {
+    findings.push({
+      id: 'PWR-AGND-UNBRIDGED',
+      ruleId: 'PWR-AGND-UNBRIDGED',
+      domain: 'power_voltage',
+      severity: 'critical',
+      title: `模拟地 ${agndName} 孤立浮空：未检测到与主地 ${dgndName} 的 0Ω 电阻/磁珠单点桥接`,
+      designators: Array.from(agndDevs).slice(0, 6),
+      nets: [agndName, dgndName],
+      evidence: `原理图同时存在 ${agndName} 与 ${dgndName} 两个地网络，但两者之间未检测到 0Ω 电阻、磁珠或 Net-Tie 单点桥接器件。实板将导致模拟/音频地回路完全断路，麦克风或高精度 ADC 无法工作。`,
+      recommendation: `在 ${agndName} 与 ${dgndName} 之间就近补接一颗 0Ω 电阻（0402/0603）或铁氧体磁珠实现单点接地桥接。`,
+      autoFixable: false
+    });
+  }
+}
+
+/**
+ * 检查经上拉电阻（或 5V LED+电阻）引入的跨压域灌电风险：
+ * 例如将 3.3V MCU 的 I2C/GPIO 引脚上拉到了 5V 电源轨（或 5V LED 经 CHRG# 灌电至 3.3V IO）。
+ */
+function checkPullupCrossDomain(graph: SemanticGraph, findings: ReviewFinding[]) {
+  const powerAndGround = new Set([...graph.groundNets, ...graph.powerRails.map((r) => r.netName)]);
+
+  for (const net of Object.values(graph.nets)) {
+    if (powerAndGround.has(net.name)) continue;
+
+    // Find lowest-voltage active IC connected directly to this signal net
+    const lowIcs: Array<{ designator: string; nomV: number; rail: string; partName: string }> = [];
+    for (const p of net.pins) {
+      const comp = graph.components[p.designator];
+      if (!comp || comp.category !== 'ic') continue;
+      if (/TXS010|TXB010|UM3204|RS010|NLSX4378|SN74AXC|SN74LVC|74HCT|ADUM|PC817|ISO|USBLC6|PRTR5V|SRV05|TPD[24]E|PESD|ESD\d|SMF05|TVS/i.test(`${comp.partName} ${comp.value}`)) {
+        continue;
+      }
+      const vDom = graph.componentVoltages[comp.designator];
+      if (!vDom || vDom.nomV > 3.6) continue;
+      // Only flag low-voltage MCU/SoC/digital ICs (<= 3.6V)
+      if (!/\b(ESP32|STM32|NRF5[234]|RP2040|GD32|CH32|ATMEGA|RK35|TDA4|I2C|EEPROM|INA219|SHT3)/i.test(`${comp.partName} ${comp.value}`)) {
+        continue;
+      }
+      lowIcs.push({ designator: comp.designator, nomV: vDom.nomV, rail: vDom.rail, partName: comp.partName });
+    }
+    if (lowIcs.length === 0) continue;
+
+    // Check if any pull-up resistor (<= 100k) or LED on this net pulls up directly to a higher voltage rail (>= low.nomV + 1.2V)
+    const lowest = lowIcs.sort((a, b) => a.nomV - b.nomV)[0];
+    for (const p of net.pins) {
+      const comp = graph.components[p.designator];
+      if (!comp) continue;
+      if (comp.category !== 'resistor' && comp.category !== 'led') continue;
+      // Skip large divider resistors (>= 100k) on ADC sense nets (intentional resistor dividers)
+      if (comp.category === 'resistor' && /ADC|SENSE|DIV|MEAS|VBAT/i.test(net.name)) continue;
+
+      const otherNets = Object.values(graph.componentNets[comp.designator] || {}).filter((n) => n !== net.name);
+      for (const otherNetName of otherNets) {
+        const rail = getRailByName(graph, otherNetName);
+        if (!rail || rail.nominalVoltageV === null) continue;
+        if (rail.nominalVoltageV - lowest.nomV >= 1.2) {
+          findings.push({
+            id: `PWR-PULLUP-CROSS-${comp.designator}-${net.name}`,
+            ruleId: 'PWR-PULLUP-CROSS-DOMAIN',
+            domain: 'power_voltage',
+            severity: 'critical',
+            title: `跨压域上拉灌电风险：${comp.designator} 将网络 ${net.name} 上拉至 ${rail.netName}(${rail.nominalVoltageV}V)，而 ${lowest.designator} 仅工作在 ${lowest.nomV}V`,
+            designators: [comp.designator, lowest.designator],
+            nets: [net.name, rail.netName],
+            evidence: `${comp.designator} (${comp.value || comp.partName}) 将信号网 ${net.name} 连接至高压轨 ${rail.netName} (${rail.nominalVoltageV}V)，但该网络直连低压芯片 ${lowest.designator} (${lowest.partName}, 供电 ${lowest.rail}=${lowest.nomV}V)。高阻/开漏态下高压轨将通过 ${comp.designator} 向低压 IO 灌入过压电流，存在锁死或烧毁风险。`,
+            recommendation: `将 ${comp.designator} 的上拉电源改接至与 ${lowest.designator} 同压域的 ${lowest.rail} (${lowest.nomV}V)，或增加电平隔离（如 N-MOS / 双向电平转换器）。`,
+            autoFixable: false
+          });
+          break;
+        }
+      }
+    }
+  }
+}
+
 function checkUsbSeriesResistors(graph: SemanticGraph, findings: ReviewFinding[]) {
   const usbNetRegex = /^(USB_?D[PNM]|USB_?D[+-]|USBD[PN]|D[+-]_?USB)/i;
   for (const [netName, net] of Object.entries(graph.nets)) {
@@ -1022,6 +1210,9 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
   checkI2cPullups(graph, findings);
   checkUartCrossover(graph, findings);
   checkCrossVoltageDomainSignals(graph, findings);
+  checkPullupCrossDomain(graph, findings);
+  checkAgndBridge(graph, findings);
+  checkSimilarSingletonNetTypos(graph, findings);
   checkLevelShifterRailOrder(graph, findings);
   checkLdoHighDropoutThermal(graph, findings);
   checkSdCardPullups(graph, findings);
@@ -1043,7 +1234,7 @@ export function runDeterministicAudit(graph: SemanticGraph, sourceLabel: string)
 
   return {
     tool: 'SchGuard-AI',
-    version: '1.2.1',
+    version: '1.4.0',
     timestamp: new Date().toISOString(),
     source: sourceLabel,
     summary: {
