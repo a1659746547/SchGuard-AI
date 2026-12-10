@@ -23,7 +23,7 @@ import { EdaSessionFixDriver } from './fix/eda-executor.js';
 import { buildPatchPlan } from './fix/patch-planner.js';
 import { executeTransactionalFix } from './fix/transaction.js';
 import { buildSemanticGraph } from './graph/semantic-graph.js';
-import type { SemanticGraph } from './types.js';
+import type { CanvasGeometrySnapshot, SemanticGraph } from './types.js';
 import {
   SCHEMATIC_DESIGN_METHODOLOGY,
   VENDOR_REFERENCE_STANDARDS,
@@ -38,6 +38,7 @@ import {
 import { enhanceAuditWithLlm } from './llm/reviewer.js';
 import { renderHtmlReport } from './report/html.js';
 import { renderMarkdownReport } from './report/markdown.js';
+import { mergeCanvasAestheticAudit } from './rules/canvas-aesthetic.js';
 import { mergeNativeDrcViolations, runDeterministicAudit, runFullAuditWithStyle } from './rules/engine.js';
 import { applyNvidiaStyleAnnotations } from './style/nvidia-annotator.js';
 
@@ -89,7 +90,12 @@ Usage:
 
 async function loadGraphFromFlags(
   flags: Record<string, string>
-): Promise<{ graph: SemanticGraph; source: string; nativeDrcViolations?: unknown[] }> {
+): Promise<{
+  graph: SemanticGraph;
+  source: string;
+  nativeDrcViolations?: unknown[];
+  canvasGeometry?: CanvasGeometrySnapshot;
+}> {
   if (flags.eprj3) {
     const absPath = path.resolve(flags.eprj3);
     const parsed = parseEprj3Offline(absPath);
@@ -119,7 +125,8 @@ async function loadGraphFromFlags(
     return {
       graph,
       source: `session:${flags.session} (${snap.projectName})`,
-      nativeDrcViolations: snap.nativeDrcViolations
+      nativeDrcViolations: snap.nativeDrcViolations,
+      canvasGeometry: snap.canvasGeometry
     };
   }
 
@@ -169,7 +176,7 @@ async function main() {
   }
 
   if (command === 'audit') {
-    const { graph, source, nativeDrcViolations } = await loadGraphFromFlags(flags);
+    const { graph, source, nativeDrcViolations, canvasGeometry } = await loadGraphFromFlags(flags);
     let report =
       flags['style-audit'] === 'true'
         ? runFullAuditWithStyle(graph, source)
@@ -177,6 +184,9 @@ async function main() {
 
     if (nativeDrcViolations && nativeDrcViolations.length > 0) {
       report = mergeNativeDrcViolations(report, nativeDrcViolations);
+    }
+    if (flags['style-audit'] === 'true' && canvasGeometry) {
+      report = mergeCanvasAestheticAudit(report, canvasGeometry);
     }
 
     if (flags.provider) {
@@ -321,10 +331,13 @@ async function main() {
       console.log(JSON.stringify(cleared, null, 2));
       return;
     }
-    const { graph, source, nativeDrcViolations } = await loadGraphFromFlags(flags);
+    const { graph, source, nativeDrcViolations, canvasGeometry } = await loadGraphFromFlags(flags);
     let report = runFullAuditWithStyle(graph, source);
     if (nativeDrcViolations && nativeDrcViolations.length > 0) {
       report = mergeNativeDrcViolations(report, nativeDrcViolations);
+    }
+    if (canvasGeometry) {
+      report = mergeCanvasAestheticAudit(report, canvasGeometry);
     }
     const hlRes = await highlightFindingsOnCanvas(bridge, flags.session, report, true);
     console.log(JSON.stringify(hlRes, null, 2));

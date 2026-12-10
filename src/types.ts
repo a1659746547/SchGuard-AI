@@ -16,6 +16,57 @@ export type ComponentCategory =
   | 'crystal'
   | 'unknown';
 
+export interface CanvasPinGeom {
+  num: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+export interface CanvasPartGeom {
+  designator: string;
+  name: string;
+  x: number;
+  y: number;
+  rot: number;
+  pins: CanvasPinGeom[];
+}
+
+export interface CanvasNetFlagGeom {
+  net: string;
+  x: number;
+  y: number;
+  rot: number;
+}
+
+export interface CanvasWireGeom {
+  net: string;
+  points: number[];
+}
+
+export interface CanvasTextGeom {
+  content: string;
+  x: number;
+  y: number;
+  fontSize: number;
+}
+
+export interface CanvasBoxGeom {
+  x: number;
+  y: number; // topLeftY
+  w: number;
+  h: number;
+  lineType: number; // 1 = dashed
+}
+
+export interface CanvasGeometrySnapshot {
+  parts: CanvasPartGeom[];
+  netFlags: CanvasNetFlagGeom[];
+  wires: CanvasWireGeom[];
+  texts: CanvasTextGeom[];
+  boxes: CanvasBoxGeom[];
+}
+
 export interface ParsedComponent {
   designator: string;
   footprint: string;

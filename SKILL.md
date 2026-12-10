@@ -80,9 +80,9 @@ description: >-
 3. **门禁 3 · 密集底边/四边引脚模组零交叉出线**：
    - 遇到像 `E73-2G4M08S1C`、`STM32` 等底部或四边密排引脚（间距 `10` 单位 / `100 mil`）的芯片时，**严禁把底边引脚拉成长横线横穿其他垂直引脚线**，也严禁在相邻引脚之间直接塞入 `Power/Ground` 符号；
    - 正确做法：底边引脚向下拉出短垂线（阶梯错落或左右分半向外扇出）后直接挂 `NetLabel`；同类电源/地脚先避开信号区拉出 `≥ 20` 单位（`200 mil`）后再合并总线挂标准符号。
-4. **门禁 4 · 原生严格 DRC 零容错 + `schguard audit` 双归零**：
+4. **门禁 4 · 原生严格 DRC 零容错 + `schguard audit` 电气与画布美学双门禁**：
    - 必须运行 `eda.sch_Drc.check(true, false, true)` 确认 **`0 fatalError / 0 error / 0 SHOWDANDLING / 0 SHOWFLOATING / 0 CHECKFLOATPIN / 0 MISSFOOTPRINT / 0 MISSDEVICE / 0 ATTRMATCHCODE`**（任何一条悬空线头都意味着实板断路，严禁带着 `SHOWDANDLING` 交卷！）；
-   - 必须运行 `schguard audit --session <id> --style-audit` 确认 **`0 Critical / 0 Error`** 且无 `WS2812B 3.3V 欠压`、`5V LED 经 CHRG# 灌电至 3.3V MCU IO` 等跨压域隐患。
+   - 必须运行 `schguard audit --session <id> --style-audit` 确认 **`0 Critical / 0 Error`**、**大厂可读性与画布美学评分 `≥ 90/100`**，且 **0 项画布美学硬伤**（`AESTHETIC-FLAG-COLLISION` 电源标叠字、`AESTHETIC-LABEL-CRAMPED-PIN` 网标压脚号、`AESTHETIC-FRAGMENTED-CAP-ISLAND` 电线杆孤岛电容、`AESTHETIC-WIRE-CROSS-BODY` 导线穿芯、`AESTHETIC-OUT-OF-BOX` 穿出虚线框）。
 5. **门禁 5 · 强制导出高清 PNG 并亲眼视觉自检（不看图禁止交卷！）**：
    - 每次画图/改图收尾，**必须**在会话内执行 `eda.sch_ManufactureData.getPngFile('review.png', { width: 2400 })` 保存高清整图，并立即调用视觉读图工具（如 `read_file`）**逐区人工目视检查**以下 5 项：
      - [ ] 有无 `Power`/`Ground` 符号撞到模块标题或虚线框边框？

@@ -16,8 +16,9 @@ import { buildSemanticGraph } from '../graph/semantic-graph.js';
 import { renderDesignGuideMarkdown } from '../knowledge/vendor-patterns.js';
 import { renderMutationReportMarkdown, runMutationSelfProof } from '../benchmark/mutation-suite.js';
 import { renderMarkdownReport } from '../report/markdown.js';
+import { mergeCanvasAestheticAudit } from '../rules/canvas-aesthetic.js';
 import { mergeNativeDrcViolations, runDeterministicAudit, runFullAuditWithStyle } from '../rules/engine.js';
-import type { SemanticGraph } from '../types.js';
+import type { CanvasGeometrySnapshot, SemanticGraph } from '../types.js';
 
 export interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -128,7 +129,12 @@ export const MCP_TOOLS = [
 
 async function resolveGraphFromArgs(
   args: Record<string, unknown>
-): Promise<{ graph: SemanticGraph; source: string; nativeDrcViolations?: unknown[] }> {
+): Promise<{
+  graph: SemanticGraph;
+  source: string;
+  nativeDrcViolations?: unknown[];
+  canvasGeometry?: CanvasGeometrySnapshot;
+}> {
   const eprj3 = typeof args.eprj3 === 'string' ? args.eprj3 : undefined;
   const netlist = typeof args.netlist === 'string' ? args.netlist : undefined;
   const session = typeof args.session === 'string' ? args.session : undefined;
@@ -155,7 +161,8 @@ async function resolveGraphFromArgs(
     return {
       graph: buildSemanticGraph(parseProtel2Netlist(snap.protel2Netlist), snap.projectName),
       source: `session:${session} (${snap.projectName})`,
-      nativeDrcViolations: snap.nativeDrcViolations
+      nativeDrcViolations: snap.nativeDrcViolations,
+      canvasGeometry: snap.canvasGeometry
     };
   }
   throw new Error('请至少提供 session、eprj3 或 netlist 参数之一');
@@ -203,11 +210,14 @@ export async function handleMcpRequest(req: JsonRpcRequest): Promise<JsonRpcResp
         const sessions = await bridge.listSessions();
         textOutput = JSON.stringify(sessions, null, 2);
       } else if (toolName === 'schguard_audit') {
-        const { graph, source, nativeDrcViolations } = await resolveGraphFromArgs(args);
+        const { graph, source, nativeDrcViolations, canvasGeometry } = await resolveGraphFromArgs(args);
         const styleAudit = args.styleAudit !== false;
         let report = styleAudit ? runFullAuditWithStyle(graph, source) : runDeterministicAudit(graph, source);
         if (nativeDrcViolations && nativeDrcViolations.length > 0) {
           report = mergeNativeDrcViolations(report, nativeDrcViolations);
+        }
+        if (styleAudit && canvasGeometry) {
+          report = mergeCanvasAestheticAudit(report, canvasGeometry);
         }
         textOutput = args.format === 'json' ? JSON.stringify(report, null, 2) : renderMarkdownReport(report);
       } else if (toolName === 'schguard_fix_plan') {

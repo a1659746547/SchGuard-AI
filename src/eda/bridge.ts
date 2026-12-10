@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { EdaCliEnvelope, EdaDoctorInfo, EdaSessionInfo } from '../types.js';
+import type { CanvasGeometrySnapshot, EdaCliEnvelope, EdaDoctorInfo, EdaSessionInfo } from '../types.js';
 
 export interface DetectedEdaClient {
   executable: string;
@@ -18,6 +18,7 @@ export interface SessionSnapshot {
   protel2Netlist: string;
   nativeDrcCount?: number;
   nativeDrcViolations?: unknown[];
+  canvasGeometry?: CanvasGeometrySnapshot;
 }
 
 const KNOWN_WINDOWS_PATHS: Array<{ dist: 'lceda-pro' | 'easyeda-pro'; exe: string }> = [
@@ -212,6 +213,61 @@ export class EdaBridge {
         const drc = await eda.sch_Drc.check(true, false, true);
         if (Array.isArray(drc)) drcViolations = drc;
       } catch (e) {}
+
+      let canvasGeometry = undefined;
+      try {
+        const rawComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+        const parts = [];
+        const netFlags = [];
+        for (const c of rawComps) {
+          const ctype = c.getState_ComponentType ? String(c.getState_ComponentType()).toLowerCase() : '';
+          if (ctype === 'netflag') {
+            netFlags.push({
+              net: String(c.getState_Net ? c.getState_Net() : c.getState_Name() || ''),
+              x: Number(c.getState_X() || 0),
+              y: Number(c.getState_Y() || 0),
+              rot: Number(c.getState_Rotation() || 0)
+            });
+          } else {
+            const rawPins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId())) || [];
+            parts.push({
+              designator: String(c.getState_Designator() || ''),
+              name: String(c.getState_Name() || ''),
+              x: Number(c.getState_X() || 0),
+              y: Number(c.getState_Y() || 0),
+              rot: Number(c.getState_Rotation() || 0),
+              pins: rawPins.map(p => ({
+                num: String(p.getState_PinNumber() || ''),
+                name: String(p.getState_PinName() || ''),
+                x: Number(p.getState_X() || 0),
+                y: Number(p.getState_Y() || 0)
+              }))
+            });
+          }
+        }
+        const rawWires = (await eda.sch_PrimitiveWire.getAll()) || [];
+        const wires = rawWires.map(w => ({
+          net: String(w.getState_Net ? w.getState_Net() : ''),
+          points: (w.getState_Line ? w.getState_Line() : []).flat().map(Number)
+        }));
+        const rawTexts = (await eda.sch_PrimitiveText.getAll()) || [];
+        const texts = rawTexts.map(t => ({
+          content: String(t.getState_Content() || ''),
+          x: Number(t.getState_X() || 0),
+          y: Number(t.getState_Y() || 0),
+          fontSize: Number(t.getState_FontSize ? t.getState_FontSize() : 10)
+        }));
+        const rawRects = (await eda.sch_PrimitiveRectangle.getAll()) || [];
+        const boxes = rawRects.map(r => ({
+          x: Number(r.getState_TopLeftX() || 0),
+          y: Number(r.getState_TopLeftY() || 0),
+          w: Number(r.getState_Width() || 0),
+          h: Number(r.getState_Height() || 0),
+          lineType: Number(r.getState_LineType ? r.getState_LineType() : 0)
+        }));
+        canvasGeometry = { parts, netFlags, wires, texts, boxes };
+      } catch (e) {}
+
       return {
         projectName: projectInfo ? (projectInfo.friendlyName || projectInfo.name || 'Untitled') : 'Untitled',
         projectUuid: projectInfo ? projectInfo.uuid : undefined,
@@ -219,7 +275,8 @@ export class EdaBridge {
         pageName: pageInfo ? pageInfo.name : undefined,
         protel2Netlist: protel2Netlist || '',
         nativeDrcCount: drcViolations.length,
-        nativeDrcViolations: drcViolations
+        nativeDrcViolations: drcViolations,
+        canvasGeometry
       };
     `;
     const res = await this.invoke<SessionSnapshot>(sessionId, script, undefined, 45000);
